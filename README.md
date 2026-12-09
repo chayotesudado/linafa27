@@ -11,19 +11,19 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 
 | | PlayStation | Xbox | Keyboard |
 |---|---|---|---|
-| Move | left stick / d-pad | left stick / d-pad | WASD (or arrows) |
-| Pass (low) | ✕ | A | K |
-| Through ball | △ | Y | I |
-| Lob pass / cross | □ | X | J |
-| Shoot (hold for power, double tap = low) | ○ | B | L |
+| Move | left stick / d-pad | left stick / d-pad | IJKL (or arrows) |
+| Pass (low) | ✕ | A | S |
+| Through ball | △ | Y | W |
+| Lob pass / cross | □ | X | A |
+| Shoot (hold for power, double tap = low) | ○ | B | D |
 | Sprint | R2 | RT | Left Shift / Space |
 | **Defending** | | | |
-| Jockey (hold) | ✕ | A | K |
-| Standing tackle | ○ | B | L |
-| Slide tackle | □ | X | J |
+| Jockey (hold) | ✕ | A | S |
+| Standing tackle | ○ | B | D |
+| Slide tackle | □ | X | A |
 | Switch player | L1 | LB | Q |
 | Team-mate presses too (hold) | R1 | RB | E |
-| Keeper rushes out (hold) | △ | Y | I |
+| Keeper rushes out (hold) | △ | Y | W |
 | Pause / quit (when paused) | Options / Share | Start / Back | Esc / Q |
 
 - **Headers:** with the ball in the air nearby, ✕ or △ heads it to a team-mate and ○ or □ heads it where you aim.
@@ -34,7 +34,7 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - Control still switches automatically to the team-mate nearest the ball. After a manual switch it waits a moment. Press L1 again to move on to the next man.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
-- Esc (or Start) pauses, M mutes (in the menu too), C toggles the CRT scanline filter, ` (backtick) shows the frame rate.
+- Esc (or Start) pauses, M mutes (in the menu too), C toggles the CRT scanline filter, ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
 
 The game runs at 80% of real time (`SPEED` in `game.js`).
 

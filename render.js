@@ -65,7 +65,23 @@ function clean(s) {
 const textWidth = (s, sc) => clean(s).length * 6 * sc - sc;
 // col: css colour, array of 7 row colours, or fn(charIndex) -> either.
 // o.bold thickens strokes by one pixel; o.italic slants the top rows right.
+// Static text (no wave, no per-letter colour) is drawn once into a small canvas and blitted after that:
+// a line of pixel text is hundreds of fillRects, which Firefox's accelerated canvas handles badly.
+const textCache = new Map();
 function drawText(g, s, x, y, o) {
+  if (!o.wave && typeof o.col !== 'function' && !o.noCache) {
+    const key = s + '\u0001' + (o.sc || 1) + (o.bold ? 'b' : '') + (o.italic ? 'i' : '') + '|' + o.col + '|' + (o.out || '') + '|' + (o.shadow || '');
+    let c = textCache.get(key);
+    if (!c) {
+      if (textCache.size > 300) textCache.clear();
+      const sc = o.sc || 1, pad = Math.max(1, sc >> 1) * 3;
+      c = document.createElement('canvas'); c.width = textWidth(s, sc) + (o.bold ? clean(s).length : 0) + pad * 2; c.height = 7 * sc + pad * 2;
+      drawText(c.getContext('2d'), s, pad, pad, Object.assign({}, o, { noCache: true }));
+      c.pad = pad; textCache.set(key, c);
+    }
+    g.drawImage(c, x - c.pad, y - c.pad);
+    return;
+  }
   s = clean(s); const sc = o.sc || 1, t = Math.max(1, sc >> 1), bw = o.bold ? 1 : 0, adv = 6 * sc + bw;
   const each = (fn) => {
     let cx = x;
@@ -531,6 +547,24 @@ const fx = { G: null, last: 0, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, n
 const OFFICIAL_KIT = { shirt: '#1c1c22', shorts: '#1c1c22', socks: '#1c1c22', trim: '#d8d8d8' };
 const LINESMAN_KIT = { shirt: '#e8b923', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' };
 
+// The pitch and the shade overlay are big (about 1700x2300): cut them into 512px tiles and draw only the
+// ones on screen, so the browser never has to push a whole huge canvas through every frame.
+const TILE = 512;
+function tiles(c) {
+  const out = [];
+  for (let y = 0; y < c.height; y += TILE) for (let x = 0; x < c.width; x += TILE) {
+    const t = document.createElement('canvas'); t.width = Math.min(TILE, c.width - x); t.height = Math.min(TILE, c.height - y);
+    t.getContext('2d').drawImage(c, -x, -y); out.push({ c: t, x, y });
+  }
+  return out;
+}
+function drawTiles(ctx, ts, X, Y) {
+  for (const t of ts) {
+    const x = X + t.x, y = Y + t.y;
+    if (x < CW && y < CH && x + t.c.width > 0 && y + t.c.height > 0) ctx.drawImage(t.c, x, y);
+  }
+}
+
 function initFx(G) {
   Object.assign(fx, { looks: new Map(), G, last: G.clock, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, parts: [], netAnim: null, banner: null, label: null, shake: 0 });
   const mk = (name, kit, x, y, skin, hair) => ({ name, role: 'REF', kitOverride: kit, num: 0, idx: 0, skin, hair,
@@ -540,7 +574,7 @@ function initFx(G) {
   const refKit = darkKit ? { shirt: '#e8d830', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' } : OFFICIAL_KIT;
   fx.officials = [mk('Ref', refKit, W / 2 + 40, L / 2 + 20, '#e0ac85', '#3a3a3a'),
     mk('Line A', LINESMAN_KIT, -5, L / 4, '#f1c9a5', '#7a4a22'), mk('Line B', LINESMAN_KIT, W + 5, L * 0.75, '#c68a5e', '#111111')];
-  if (!fx.pitch) { fx.pitch = makePitch(); fx.shade = makeShade(); }
+  if (!fx.pitch) { fx.pitch = tiles(makePitch()); fx.shade = tiles(makeShade()); }
 }
 
 function moveOfficial(o, tx, ty, dt, sp, faceX) {
@@ -620,7 +654,12 @@ const SIDE0 = 35, SIDE_STEP = 11, END0 = 50, END_STEP = 10, ALONG = 11, SIDE_ALO
 const jit = h => ((h & 7) - 3.5) * 0.14;
 
 // every spot on the terraces, back rows first so nearer rows overlap them
+let seatList = null;   // [wx, wy, h, away] for every seat, worked out once
 function seats(cb) {
+  if (!seatList) { seatList = []; seatsCalc((wx, wy, h, away) => seatList.push([wx, wy, h, away])); }
+  for (const s of seatList) cb(s[0], s[1], s[2], s[3]);
+}
+function seatsCalc(cb) {
   for (let k = Math.floor((PM - END0 - 2) / END_STEP); k >= 0; k--) {
     const wy = -END0 - k * END_STEP;
     for (let i = 0; ; i++) {
@@ -840,7 +879,11 @@ function drawHud(g, G, humanColors, t) {
 const cam = { x: W / 2, y: L / 2 };
 function resetCam() { cam.x = W / 2; cam.y = L / 2; }
 
+// per-section CPU time for the ` readout (what the browser does with the commands later isn't counted)
+const prof = { on: false, t: 0, ms: {} };
+function mark(k) { if (!prof.on) return; const n = performance.now(); prof.ms[k] = (prof.ms[k] || 0) + n - prof.t; prof.t = n; }
 function draw(ctx, G, humanColors) {
+  if (prof.on) prof.t = performance.now();
   ctx.imageSmoothingEnabled = false;
   if (!nets.top) { nets.top = makeNetSheet(true); nets.bottom = makeNetSheet(false); makeBalls(); }
   if (!G) { ctx.fillStyle = '#0d130d'; ctx.fillRect(0, 0, CW, CH); return; }
@@ -872,10 +915,11 @@ function draw(ctx, G, humanColors) {
   const jy = fx.shake > 0 ? Math.round((Math.random() - 0.5) * fx.shake * 2) : 0;
   const ox = Math.round(CW / 2 - cam.x * RS) + jx, oy = Math.round(CH / 2 - cam.y * RS) + jy;
   ctx.fillStyle = '#2a2c3a'; ctx.fillRect(0, 0, CW, CH);
-  ctx.drawImage(fx.pitch, ox - PM * RS, oy - PM * RS);
-  drawCrowd(ctx, G, ox, oy, t);
+  mark('fx');
+  drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS); mark('pitch');
+  drawCrowd(ctx, G, ox, oy, t); mark('crowd');
   drawGoal(ctx, ox, oy, true, t);
-  ctx.drawImage(fx.shade, ox - PM * RS, oy - PM * RS);
+  drawTiles(ctx, fx.shade, ox - PM * RS, oy - PM * RS); mark('pitch');
   const SX = x => Math.round(x * RS) + ox, SY = y => Math.round(y * RS) + oy;
 
   const players = G.teams[0].players.concat(G.teams[1].players);
@@ -911,6 +955,7 @@ function draw(ctx, G, humanColors) {
       else if (e.p === fx.officials[0] && fx.refCard) drawRefCard(ctx, c, SX(e.p.x), SY(e.p.y));
     }
   }
+  mark('players');
   drawFlags(ctx, ox, oy, t);
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
 
@@ -936,8 +981,9 @@ function draw(ctx, G, humanColors) {
   if (G.state === 'halftime') fade = clamp((G.stateT - (S.HALFTIME_LEN - 0.9)) / 0.9, 0, 1);
   else if (G.half === 2 && G.state === 'setpiece' && G.sp.type === 'kickoff' && G.time < 1) fade = clamp(1 - G.sp.t / 0.7, 0, 1);
   if (fade > 0) { ctx.fillStyle = `rgba(8,6,14,${fade.toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+  mark('fx');
   drawRadar(ctx, G, players, humanColors);
-  drawHud(ctx, G, humanColors, t);
+  drawHud(ctx, G, humanColors, t); mark('hud');
 }
 
 // flag in the linesman's right hand, drawn on the sprites' pixel grid (SP.SCALE screen pixels per art pixel).
@@ -981,19 +1027,26 @@ function drawRefCard(g, c, X0, Y0) {
   g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(hx - K, hy - K * 5, K, K * 5);
 }
 
+let radarBg = null;
 function drawRadar(ctx, G, players, humanColors) {
   const s = 0.15 / S.PS, rw = Math.round(W * s), rh = Math.round(L * s);   // (the same size whatever the pitch scale)
   const rx = CW - rw - 12, ry = CH - rh - 12;
-  panel(ctx, rx - 3, ry - 3, rw + 6, rh + 6);
-  ctx.fillStyle = '#1f5a22'; ctx.fillRect(rx, ry, rw, rh);
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
-  ctx.fillRect(rx, ry + Math.round(rh / 2), rw, 1);
-  ctx.fillRect(rx + Math.round((W / 2 - BOX_W / 2) * s), ry + Math.round(BOX_D * s), Math.round(BOX_W * s), 1);
-  ctx.fillRect(rx + Math.round((W / 2 - BOX_W / 2) * s), ry + rh - Math.round(BOX_D * s), Math.round(BOX_W * s), 1);
-  const dot = (x, y, c, sz) => { ctx.fillStyle = c; ctx.fillRect(rx + Math.round(clamp(x, 0, W) * s) - 1, ry + Math.round(clamp(y, 0, L) * s) - 1, sz, sz); };
-  for (const p of players) { dot(p.x, p.y, '#0a0a10', 3); dot(p.x, p.y, p.team.kit.stripes || p.team.kit.shirt, 2); }
-  for (const h of G.humans) if (h.player) dot(h.player.x, h.player.y, humanColors[h.src], 3);
-  dot(G.ball.x, G.ball.y, '#ffffff', 2);
+  if (!radarBg) {   // the panel and markings never change
+    radarBg = document.createElement('canvas'); radarBg.width = rw + 10; radarBg.height = rh + 10;
+    const g = radarBg.getContext('2d'), bx = 5, by = 5;
+    panel(g, bx - 3, by - 3, rw + 6, rh + 6);
+    g.fillStyle = '#1f5a22'; g.fillRect(bx, by, rw, rh);
+    g.fillStyle = 'rgba(255,255,255,0.3)';
+    g.fillRect(bx, by + Math.round(rh / 2), rw, 1);
+    g.fillRect(bx + Math.round((W / 2 - BOX_W / 2) * s), by + Math.round(BOX_D * s), Math.round(BOX_W * s), 1);
+    g.fillRect(bx + Math.round((W / 2 - BOX_W / 2) * s), by + rh - Math.round(BOX_D * s), Math.round(BOX_W * s), 1);
+  }
+  ctx.drawImage(radarBg, rx - 5, ry - 5);
+  const at = (x, y, sz) => ctx.fillRect(rx + Math.round(clamp(x, 0, W) * s) - 1, ry + Math.round(clamp(y, 0, L) * s) - 1, sz, sz);
+  ctx.fillStyle = '#0a0a10'; for (const p of players) at(p.x, p.y, 3);   // one colour at a time
+  for (const t of G.teams) { ctx.fillStyle = t.kit.stripes || t.kit.shirt; for (const p of t.players) at(p.x, p.y, 2); }
+  for (const h of G.humans) if (h.player) { ctx.fillStyle = humanColors[h.src]; at(h.player.x, h.player.y, 3); }
+  ctx.fillStyle = '#ffffff'; at(G.ball.x, G.ball.y, 2);
 }
 
 // menu logo
@@ -1006,5 +1059,5 @@ function drawLogo(c, t) {
     col: i => GOLD.map((col, r) => ((r + i * 2 + 20 - (cyc % 30)) === 0 ? '#ffffff' : col)), wave: { t: t || 0, speed: 3, amp: 2 } });
 }
 
-window.Render = { RS, CW, CH, draw, resetCam, event, drawLogo, drawText, textWidth };
+window.Render = { RS, CW, CH, prof, draw, resetCam, event, drawLogo, drawText, textWidth };
 })();

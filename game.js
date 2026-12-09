@@ -24,14 +24,21 @@ addEventListener('resize', fit); fit();
 // ---------- render ----------
 const R = window.Render;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
-// ` toggles a frame-rate readout (frames per second and the slowest frame in the last second)
-let showFps = false, fpsN = 0, fpsT = 0, fpsWorst = 0, fpsText = '';
+// ` toggles a frame-rate readout: frames per second, the slowest frame in the last second, and the
+// average milliseconds per frame spent in each part of the draw and in the sim
+let showFps = false, fpsN = 0, fpsT = 0, fpsWorst = 0, fpsText = '', profText = '';
 function render(el) {
+  R.prof.on = showFps;
   R.draw(ctx, S.G, HUMAN_COLORS);
   if (!showFps) return;
   fpsN++; fpsT += el; fpsWorst = Math.max(fpsWorst, el);
-  if (fpsT >= 1) { fpsText = `${Math.round(fpsN / fpsT)} FPS  WORST ${Math.round(fpsWorst * 1000)}MS`; fpsN = 0; fpsT = 0; fpsWorst = 0; }
+  if (fpsT >= 1) {
+    fpsText = `${Math.round(fpsN / fpsT)} FPS  WORST ${Math.round(fpsWorst * 1000)}MS`;
+    profText = Object.entries(R.prof.ms).map(([k, v]) => `${k} ${(v / fpsN).toFixed(1)}`).join('  ');
+    R.prof.ms = {}; fpsN = 0; fpsT = 0; fpsWorst = 0;
+  }
   R.drawText(ctx, fpsText, 230, 14, { sc: 1, col: '#7dff7a', out: '#000000' });
+  if (profText) R.drawText(ctx, profText, 230, 24, { sc: 1, col: '#7dff7a', out: '#000000' });
 }
 
 // ---------- input ----------
@@ -75,9 +82,9 @@ addEventListener('blur', () => keys.clear());
 // Controller first. Pad 1 plays for P1 and pad 2 for P2. The keyboard is one more controller: it plays for the
 // first player without a pad (P2 once a pad is plugged in, P1 otherwise), and joins in for P1 in a one-player game.
 // Standard gamepad mapping: 0 Cross/A, 1 Circle/B, 2 Square/X, 3 Triangle/Y, 4 L1/LB, 5 R1/RB, 6 L2/LT, 7 R2/RT,
-// 8 Share/Back, 9 Options/Start, 12-15 d-pad. Keyboard: WASD (or arrows) to move, IJKL laid out like the pad's buttons.
+// 8 Share/Back, 9 Options/Start, 12-15 d-pad. Keyboard: IJKL (or arrows) to move with the right hand, WASD laid out like the pad's buttons for the left.
 const PAD_MAP = { pass: [0], shoot: [1], lob: [2], thru: [3], sw: [4], press: [5], sprint: [7, 6] };
-const KEY_MAP = { pass: ['KeyK'], shoot: ['KeyL'], lob: ['KeyJ'], thru: ['KeyI'], sw: ['KeyQ'], press: ['KeyE'], sprint: ['ShiftLeft', 'Space'] };
+const KEY_MAP = { pass: ['KeyS'], shoot: ['KeyD'], lob: ['KeyA'], thru: ['KeyW'], sw: ['KeyQ'], press: ['KeyE'], sprint: ['ShiftLeft', 'Space'] };
 const ACTIONS = Object.keys(PAD_MAP);
 const padBtn = (pad, i) => { const b = pad.buttons[i]; return !!b && (b.pressed || b.value > 0.4); };
 const getPads = () => (navigator.getGamepads ? Array.from(navigator.getGamepads()).filter(p => p && p.connected !== false) : []);
@@ -93,7 +100,7 @@ function padInput(pad) {
 }
 function keyInput() {
   const k = c => (keys.has(c) ? 1 : 0);
-  const o = { dx: (k('KeyD') || k('ArrowRight')) - (k('KeyA') || k('ArrowLeft')), dy: (k('KeyS') || k('ArrowDown')) - (k('KeyW') || k('ArrowUp')) };
+  const o = { dx: (k('KeyL') || k('ArrowRight')) - (k('KeyJ') || k('ArrowLeft')), dy: (k('KeyK') || k('ArrowDown')) - (k('KeyI') || k('ArrowUp')) };
   for (const a of ACTIONS) o[a] = KEY_MAP[a].some(c => keys.has(c));
   return o;
 }
@@ -558,7 +565,9 @@ function frame(now) {
   if ((running && !paused) || demo) {
     acc += el * SPEED;
     const inp = demo ? {} : readInputs();
+    const t0 = R.prof.on ? performance.now() : 0;
     while (acc >= DT) { S.step(inp); acc -= DT; handleEvents(demo); }
+    if (R.prof.on) R.prof.ms.sim = (R.prof.ms.sim || 0) + performance.now() - t0;
     if (S.G.state === 'fulltime' && S.G.stateT > S.FULLTIME_LEN) { if (demo) startDemo(); else if (running) quitToMenu(true); }
   }
   render(el);
