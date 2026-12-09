@@ -578,7 +578,7 @@ function updateFx(G, dt) {
   la.forcePose = lb.forcePose = fx.flagT > 0 ? 'flag' : null;
   // crowd excitement follows the danger
   let target = 0.12;
-  for (const gy of [0, L]) { const d = Math.hypot(b.x - W / 2, b.y - gy); if (d < 160) target = Math.max(target, 0.12 + 0.45 * (1 - d / 160)); }
+  for (const gy of [0, L]) { const d = Math.hypot(b.x - W / 2, b.y - gy); if (d < 160 * S.PS) target = Math.max(target, 0.12 + 0.45 * (1 - d / (160 * S.PS))); }
   fx.exHold -= dt;
   if (fx.exHold <= 0) fx.ex += (target - fx.ex) * Math.min(1, dt * 1.2);
   if (G.clock > fx.goalUntil) fx.goalTeam = -1;
@@ -752,7 +752,7 @@ function event(e, G) {
       fx.goalTeam = G.teams.indexOf(g.team); fx.goalUntil = G.clock + 5; fx.ex = 1; fx.exHold = 5;
       // pick the bulge animation: where it went in, how high, how hard
       fx.netAnim = { top: b.inNet < 0, t0: G.clock,
-        scen: netScenario((b.x - (W / 2 - GOAL_W / 2)) / GOAL_W, b.z > GOAL_H * 0.45, Math.hypot(b.vx, b.vy) > 250) }; fx.shake = 5; fx.whistleT = 1.2;
+        scen: netScenario((b.x - (W / 2 - GOAL_W / 2)) / GOAL_W, b.z > GOAL_H * 0.45, Math.hypot(b.vx, b.vy) > 250 * S.PACE) }; fx.shake = 5; fx.whistleT = 1.2;
       confetti(g.team, b.inNet < 0 ? -1 : 1);
       const who = g.scorer ? g.scorer.split(' ').slice(-1)[0] : '';
       fx.banner = { kind: 'goal', t0: G.clock, dur: 3, sub: `${who}${g.og ? ' (OG)' : ''} ${g.minute}'` };
@@ -982,7 +982,7 @@ function drawRefCard(g, c, X0, Y0) {
 }
 
 function drawRadar(ctx, G, players, humanColors) {
-  const s = 0.15, rw = Math.round(W * s), rh = Math.round(L * s);
+  const s = 0.15 / S.PS, rw = Math.round(W * s), rh = Math.round(L * s);   // (the same size whatever the pitch scale)
   const rx = CW - rw - 12, ry = CH - rh - 12;
   panel(ctx, rx - 3, ry - 3, rw + 6, rh + 6);
   ctx.fillStyle = '#1f5a22'; ctx.fillRect(rx, ry, rw, rh);
