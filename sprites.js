@@ -256,7 +256,8 @@ function poseParams(name, f, lk, extra) {
       P.lLeg = [24, 50, f ? 26 : 8]; P.rLeg = [24, 50, f ? 8 : 26]; both([40, 40, 42], null); P.lean = 22; P.lift = f; break;
     case 'gloves': both([62, f ? 86 : 70, f ? 4 : 20], [6, 10, 10]); P.lean = 4; break;   // clapping his gloves together
     case 'organise': P.rArm = [96, 4, 62]; P.lArm = [10, 30, 14]; P.lLeg = [6, 10, 10]; P.rLeg = [-4, 8, 10]; P.headYaw = 35; P.face = 'shout'; break;
-    case 'block': both([150, 15, 48], [14, 28, 16]); P.lean = 6; P.face = 'shout'; break;
+    case 'block': // arms up to make himself big, side-stepping across (f: which foot leads)
+      both([150, 15, 48], null); P.lLeg = [14, 28, f ? 24 : 10]; P.rLeg = [14, 28, f ? 10 : 24]; P.lean = 6; P.lift = f; P.face = 'shout'; break;
     case 'starfish': // spread himself big at close range
       both([110, 0, 82], [10, 10, 34]); P.lift = 4; P.face = 'shout'; break;
     case 'hold': both([72, 58, 4], null); P.lean = 6; break;
@@ -309,8 +310,10 @@ function poseParams(name, f, lk, extra) {
     case 'flag': P.rArm = [176, 0, 10]; break;
     // ---- reactions
     case 'complain': both([45, 35, 58], null); P.lean = 4; P.headPitch = -8; P.face = 'rage'; break;
-    case 'stumble':
-      P.lArm = [72, 20, 72]; P.rArm = [-28, 30, 58]; P.lean = 20; P.lLeg = [28, 45, 8]; P.rLeg = [-18, 25, 10]; P.face = 'shout'; break;
+    case 'stumble': // staggering, arms flung out (f: the legs swap as he tries to keep his feet)
+      P.lArm = [72, 20, 72]; P.rArm = [-28, 30, 58]; P.lean = 20; P.face = 'shout';
+      if (f) { P.lLeg = [-18, 25, 10]; P.rLeg = [28, 45, 8]; P.roll = -4; } else { P.lLeg = [28, 45, 8]; P.rLeg = [-18, 25, 10]; P.roll = 4; }
+      break;
     case 'clap': both([62, f ? 78 : 60, f ? 2 : 26], null); P.face = 'happy'; P.lean = 2; break;
     case 'sad':
       P.face = 'sad';
@@ -369,8 +372,9 @@ function torsoS(swing, back) {
   const mid = num ? 'JJnJnJnj' : 'JJJJJJJj';
   const bot = num ? 'JJnJnnnj' : 'JJJJJJJj';
   const rows = [back ? '...ooJJJJJJoo...' : '...ooJJccJJoo...', r8, r9, '.oJo' + mid + 'ojo.', '.oso' + mid + 'oSo.', '.oso' + bot + 'oSo.'];
-  if (swing === 1) rows[5] = '..oo' + bot + 'oSo.';
-  else if (swing === -1) rows[5] = '.oso' + bot + 'oo..';
+  // swing: one arm forward (hand comes up and in over the shirt), the other back (hand drops past the shorts)
+  if (swing === 1) { rows[4] = '.oSSo' + mid.slice(1) + 'oSo.'; rows[5] = '..oo' + bot + 'oSo.'; }
+  else if (swing === -1) { rows[4] = '.oso' + mid.slice(0, 7) + 'oSSo.'; rows[5] = '.oso' + bot + 'oo..'; }
   return rows;
 }
 const SHORTS_S = ['..oowwwwwwwWoo..', '...owwwWwwwWo...'];
@@ -379,14 +383,22 @@ const SHORTS_S_SW2 = ['.oSowwwwwwwWo...', '..oowwwWwwwWo...'];
 const LEGS_S_IDLE = ['....osSoosSo....', '....oddoodDo....', '....obboobbo....', '....oooooooo....'];
 const LEGS_S_RUN_A = ['....osSoosSo....', '....oddoobbo....', '....oddo.oo.....', '....obbo........', '....oooo........'];
 const LEGS_S_RUN_B = ['....osSoosSo....', '....obbooddo....', '.....oo.odDo....', '........obbo....', '........oooo....'];
+// passing frames: the raised foot coming back through, half way down (never the standing stance, which
+// made a run straight up or down the screen look like a glide)
+const LEGS_S_PASS_A = ['....osSoosSo....', '....oddoodDo....', '....oddoobbo....', '....obbo.oo.....', '....oooo........'];
+const LEGS_S_PASS_B = ['....osSoosSo....', '....oddoodDo....', '....obboodDo....', '.....oo.obbo....', '........oooo....'];
 const HEAD7 = ['', '', '', '', '', '', ''];   // placeholder rows: the head is replaced by BALD + hair
 function playerS(f) {
   if (f === 'idle') return HEAD7.concat(torsoS(0), SHORTS_S, LEGS_S_IDLE);
+  if (f === 'pa') return HEAD7.concat(torsoS(0), SHORTS_S, LEGS_S_PASS_A);
+  if (f === 'pb') return HEAD7.concat(torsoS(0), SHORTS_S, LEGS_S_PASS_B);
   if (f === 'a') return HEAD7.concat(torsoS(-1), SHORTS_S_SW2, LEGS_S_RUN_A);
   return HEAD7.concat(torsoS(1), SHORTS_S_SW1, LEGS_S_RUN_B);
 }
 function playerN(f) {
   if (f === 'idle') return HEAD7.concat(torsoS(0, true), SHORTS_S, LEGS_S_IDLE);
+  if (f === 'pa') return HEAD7.concat(torsoS(0, true), SHORTS_S, LEGS_S_PASS_B);
+  if (f === 'pb') return HEAD7.concat(torsoS(0, true), SHORTS_S, LEGS_S_PASS_A);
   if (f === 'a') return HEAD7.concat(torsoS(1, true), SHORTS_S_SW1, LEGS_S_RUN_B);
   return HEAD7.concat(torsoS(-1, true), SHORTS_S_SW2, LEGS_S_RUN_A);
 }
@@ -739,8 +751,16 @@ function drawRig(g, p, k, lk, P, sec) {
   const ang = sec * 45 * DEG;
   const F = [Math.cos(ang), Math.sin(ang)], R = [-F[1], F[0]];
   const J = skeleton(P, 1 - 0.65 * Math.abs(R[0])), oy = J.oy;
-  const pr = v => { const gx = R[0] * v[0] + F[0] * v[2], gy = R[1] * v[0] + F[1] * v[2]; return { x: AX + gx, y: AY - (v[1] + oy) + gy * DEPTH, d: gy }; };
-  const Q = {}; for (const n in J) if (n !== 'oy') Q[n] = Array.isArray(J[n][0]) ? J[n].map(pr) : pr(J[n]);
+  // Seen side-on, the body's width runs into the screen: shown at full depth the shirt and shorts boxes stand
+  // far taller than they are, and the shorts (drawn over the shirt's hem) came out 6-7px tall and covered half
+  // the shirt. The hand-drawn side views are flat, so side-on the torso boxes get less depth (front views
+  // squash the torso's thickness the same way, in skeleton).
+  const XF = 1 - 0.55 * F[0] * F[0];
+  const pr = (v, dp, xf) => { const gx = R[0] * v[0] + F[0] * v[2], gy = R[1] * v[0] + F[1] * v[2]; return { x: AX + gx, y: AY - (v[1] + oy) + (R[1] * v[0] * (xf || 1) + F[1] * v[2]) * (dp || DEPTH), d: gy }; };
+  // legs facing the camera (or away) get more depth, so a stride toward the viewer still shows as feet moving
+  // up and down the screen rather than a pair of legs standing still
+  const LEG_DEPTH = DEPTH * (1 + 1.6 * F[1] * F[1]);
+  const Q = {}; for (const n in J) if (n !== 'oy') Q[n] = Array.isArray(J[n][0]) ? J[n].map(v => pr(v, 0, n === 'chest' || n === 'pelvis' ? XF : 1)) : pr(J[n], /(Hip|Knee|Ankle|Toe)$/.test(n) ? LEG_DEPTH : 0);
   const pal = palFor(k, lk);
   const torsoD = (Q.lSh.d + Q.rSh.d) / 2;
   const facingAway = F[1] < -0.35;
@@ -763,11 +783,16 @@ function drawRig(g, p, k, lk, P, sec) {
   // torso: shorts box, then the shirt box with stripes, dark right edge and number on the back
   parts.push({ d: torsoD, draw: () => {
     const cx = Math.round((Q.lSh.x + Q.rSh.x) / 2), wide = Math.abs(R[0]) > 0.5;
-    fillPoly(g, hull(Q.chest), (x, y, a, b) => {
+    const shirt = () => fillPoly(g, hull(Q.chest), (x, y, a, b) => {
       const st = k.sJ && wide && (((x - cx + 64) >> 1) & 1);
       return x >= b - 1 ? (st ? pal.x : pal.j) : st ? pal.X : pal.J;
     });
-    fillPoly(g, hull(Q.pelvis), (x, y, a, b) => x >= b - 1 ? pal.W : pal.w);
+    const shorts = () => fillPoly(g, hull(Q.pelvis), (x, y, a, b) => x >= b - 1 ? pal.W : pal.w);
+    // shorts go over the shirt's hem, unless a sideways lean (seen side-on) swings them up across the
+    // shirt: then under it, or they'd cover the whole body
+    // shorts go over the shirt's hem, unless a strong sideways lean seen side-on (a volley) swings them up
+    // across the shirt: then under it, or they cover the whole body
+    if (Math.abs(P.roll || 0) > 12 && Math.abs(F[0]) > 0.5) { shorts(); shirt(); } else { shirt(); shorts(); }
     if (facingAway && p.num) {
       const bk = Q.back, ds = String(p.num % 100).split('').map(Number);
       let x0 = Math.round(bk.x - (ds.reduce((a, d) => a + DIGIT[d][0].length, 0) + ds.length - 1) / 2), y0 = Math.round(bk.y) - 3;
@@ -793,8 +818,10 @@ function drawRig(g, p, k, lk, P, sec) {
 // grid-drawn frames for the standing / running poses
 const GRID_POSES = { idle: 1, walk: 1, jog: 1, run: 1, sprint: 1, dribble: 1 };
 const RUN_CYCLE = ['a', 'a', 'idle', 'idle', 'b', 'b', 'idle', 'idle'];
+const RUN_CYCLE_V = ['a', 'a', 'pa', 'pa', 'b', 'b', 'pb', 'pb'];   // straight up / down the screen: own passing frames
 function drawGrid(g, p, k, lk, pose, f, sec, face) {
-  const frame = pose === 'idle' ? 'idle' : RUN_CYCLE[f & 7];
+  const vert = DIRS[sec] === 's' || DIRS[sec] === 'n';
+  const frame = pose === 'idle' ? 'idle' : (vert ? RUN_CYCLE_V : RUN_CYCLE)[f & 7];
   // hair lags the stride and streams out behind at speed; standing, a breeze lifts it now and then
   const ph = (f & 7) / 8 * Math.PI * 2;
   const sway = pose === 'idle' ? (f ? 1 : 0) : Math.max(-1, Math.min(1, Math.round((pose === 'walk' ? 0.8 : 1.3) * Math.sin(ph - 1.0))));

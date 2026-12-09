@@ -387,11 +387,18 @@ const facingSec = (fx, fy) => ((Math.round(Math.atan2(fy, fx) / (Math.PI / 4)) %
 
 // Picks the animation for a player from what he is doing. Cosmetic timers (first touch, complaining,
 // keeper saves...) live on the player object as _fields; the simulation never reads them.
-let spriteBudget = 3;   // new player sprites allowed this frame (reset in draw)
+let spriteBudget = 6;   // new player sprites allowed this frame (reset in draw): ~0.15 ms each, and they share one atlas page upload
+const CYCLES = { run: 8, sprint: 8, jog: 8, dribble: 8, callrun: 8, walk: 8, trudge: 8, tiredrun: 8 };   // looping poses: frames per loop
+// Poses for standing about (or a brief moment, like a first touch): shown while moving faster than this
+// (in PACE-free speed units) they'd slide across the grass with the legs still, so he runs instead.
+const STILL_POSES = { idle: 8, hips: 8, look: 8, tired: 8, stretch: 8, socks: 8, warm: 8, clap: 8, sad: 8, hug: 8, handshake: 8,
+  applaud: 8, wave: 8, gloves: 8, organise: 8, ready: 8, hold: 8, shield: 8, trap: 30, chest: 30, complain: 30, windup: 45 };
+const RUNNING_CELEBRATIONS = [1, 4, 11, 12];   // lk.cel types that are done on the move
 function drawPlayer(g, p, X, Y, G, clock) {
   const lk = SP.looks(p);
   let pose, f = 0, fx = p.fx, fy = p.fy, extra = 0;
-  const spd = Math.hypot(p.vx, p.vy), idx = p.idx || 0, gk = p.role === 'GK';
+  // speed in the units the pose thresholds were set in (before PACE sped everyone up)
+  const spd = Math.hypot(p.vx, p.vy) / S.PACE, idx = p.idx || 0, gk = p.role === 'GK';
   const b = G && G.ball, st = G && G.state;
   if (p.state === 'down' && p.stateT > 0.6) p._fouled = true;               // taken out by a slide
   if (p.state === 'ok' && p._fouled) { p._fouled = false; p._complainT = clock + 0.9; }
@@ -429,7 +436,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
       if (st === 'play' && b.owner && b.owner.team === p.team && b.owner !== p && !gk && spd > 36 &&
           Math.hypot(b.owner.x - p.x, b.owner.y - p.y) > 60 && ((Math.floor(clock * 0.8) + idx) % 4 === 0)) pose = 'callrun';
       if (st === 'play' && b.owner && b.owner.team !== p.team && p.team.chaser === p && !gk &&
-          Math.hypot(p.x - b.owner.x, p.y - b.owner.y) < 24) pose = 'jockey';
+          Math.hypot(p.x - b.owner.x, p.y - b.owner.y) < 24 && spd < 50) pose = 'jockey';   // (closing at full tilt: he runs)
       if (p.tired && !gk) {   // legs gone: plod, or stand bent over getting his breath back
         if (['run', 'sprint', 'jog', 'walk', 'dribble', 'callrun'].includes(pose)) pose = 'tiredrun';
         else if (['idle', 'hips', 'look', 'stretch', 'socks', 'warm'].includes(pose)) pose = 'tired';
@@ -461,7 +468,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
         const sc = G.lastGoal.scorerP, mine = p.team === G.lastGoal.team;
         if (gk) pose = mine ? 'celebrate' : 'sad';
         else if (mine) pose = (p === sc || (sc && Math.hypot(p.x - sc.x, p.y - sc.y) < 30)) ? 'celebrate' : 'clap';
-        else if (spd < 20) pose = 'sad';
+        else pose = spd < 8 ? 'sad' : 'trudge';   // the beaten side trudge back to their places
       }
     }
     if (G && p.act && (st === 'halftime' || st === 'fulltime')) {   // walking off, celebrating, handshakes
@@ -471,6 +478,12 @@ function drawPlayer(g, p, X, Y, G, clock) {
       if (pose === 'idle' && !mv && p.team === (G.teams[0].score >= G.teams[1].score ? G.teams[0] : G.teams[1]) && st === 'fulltime' && (idx & 3) === 1) pose = 'wave';
     }
     if (p.sentOff) pose = spd > 8 ? 'trudge' : 'hips';   // sent off: head down to the bench
+    // a standing pose (or a celebration done on the spot) while he's on the move: run instead
+    const still = STILL_POSES[pose] !== undefined ? STILL_POSES[pose] : pose === 'celebrate' && !RUNNING_CELEBRATIONS.includes(lk.cel) ? 20 : null;
+    if (still !== null && spd > still) {
+      pose = p.tired && !gk ? 'tiredrun' : spd > 72 ? 'sprint' : spd > 56 ? 'run' : spd > 36 ? 'jog' : pose === 'sad' ? 'trudge' : 'walk';
+      fx = p.fx; fy = p.fy;
+    }
     const cad = lk.run.cad;
     if (['run', 'sprint', 'jog', 'dribble', 'callrun'].includes(pose)) f = Math.floor(p.anim / (pose === 'jog' ? cad * 0.8 : cad)) % 8;
     else if (pose === 'tiredrun') f = Math.floor(p.anim / (cad * 0.7)) % 8;
@@ -479,7 +492,8 @@ function drawPlayer(g, p, X, Y, G, clock) {
     else if (pose === 'handshake') f = Math.floor(clock * 7) % 2;
     else if (pose === 'applaud' || pose === 'wave') f = Math.floor(clock * 5 + idx * 0.37) % 2;
     else if (pose === 'hug') f = Math.floor(clock * 2.5 + idx * 0.5) % 2;
-    else if (pose === 'jockey' || pose === 'shuffle') f = Math.floor(p.anim / 3) % 2;
+    else if (pose === 'jockey' || pose === 'shuffle' || pose === 'block') f = Math.floor(p.anim / 3) % 2;
+    else if (pose === 'stumble') f = Math.floor(p.anim / 4) % 2;
     else if (pose === 'warm' || pose === 'gloves') f = Math.floor(clock * 4 + idx * 0.37) % 2;
     else if (pose === 'clap') f = Math.floor(clock * 6 + idx * 0.37) % 2;
     else if (pose === 'look') f = Math.floor(clock * 0.6 + idx) % 2;
@@ -492,6 +506,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
     }
     if (pose === 'clap' || pose === 'gloves') { fx = 0; fy = 1; }
     if (pose === 'sad' && (lk.sad === 3 || lk.sad === 4)) { fx = p.x < Sim.W / 2 ? 1 : -1; fy = 0; }   // flat out / sat down read best side-on
+    if (pose === 'socks') { fx = fx < 0 ? -1 : 1; fy = 0; }   // bent double over his socks: a blob seen front-on
   }
   p._lastPose = pose;
   const K = SP.SCALE;
@@ -499,10 +514,19 @@ function drawPlayer(g, p, X, Y, G, clock) {
   if (X < -SP.AX * K || X > CW + SP.AX * K || Y < -(SP.SPR - SP.AY) * K || Y > CH + SP.AY * K + 8) return null;
   // only a few new sprites a frame: past that, show the last one he had for a frame or two
   const shadowed = p.y < SHADE_Y || p.x < SHADE_X;   // feet in the stands' shadow
-  let e = SP.playerSprite(p, pose, f, facingSec(fx, fy), extra, shadowed, spriteBudget > 0 || !p._lastSprite || !SP.live(p._lastSprite));
+  const sec = facingSec(fx, fy);
+  let e = SP.playerSprite(p, pose, f, sec, extra, shadowed, spriteBudget > 0 || !p._lastSprite || !SP.live(p._lastSprite));
+  if (e && e.made) { e.made = false; spriteBudget--; }
+  if (!e && CYCLES[pose]) {   // out of budget: an earlier frame of the same cycle keeps the legs going
+    for (let k = 1; k < CYCLES[pose] && !e; k++) e = SP.playerSprite(p, pose, (f - k + CYCLES[pose]) % CYCLES[pose], sec, extra, shadowed, false);
+  }
   if (!e) e = p._lastSprite;
-  else if (e.made) { e.made = false; spriteBudget--; }
   p._lastSprite = e;
+  // budget to spare: build the next frame of his cycle now, so it's ready when he gets there
+  if (spriteBudget > 0 && CYCLES[pose]) {
+    const n = SP.playerSprite(p, pose, (f + 1) % CYCLES[pose], sec, extra, shadowed, true);
+    if (n.made) { n.made = false; spriteBudget--; }
+  }
   g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, Y - SP.AY * K - (p.jump > 0 ? 6 : 0), SP.SPR * K, SP.SPR * K);
   return e;
 }
@@ -898,7 +922,7 @@ const prof = { on: false, t: 0, ms: {} };
 function mark(k) { if (!prof.on) return; const n = performance.now(); prof.ms[k] = (prof.ms[k] || 0) + n - prof.t; prof.t = n; }
 function draw(ctx, G, humanColors) {
   if (prof.on) prof.t = performance.now();
-  spriteBudget = 3;
+  spriteBudget = 6;
   ctx.imageSmoothingEnabled = false;
   if (!nets.top) { nets.top = makeNetSheet(true); nets.bottom = makeNetSheet(false); makeBalls(); }
   if (!G) { ctx.fillStyle = '#0d130d'; ctx.fillRect(0, 0, CW, CH); return; }
