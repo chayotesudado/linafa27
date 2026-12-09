@@ -256,9 +256,10 @@ function makePitch() {
 }
 
 // ---------- goal nets: a sprite sheet of bulge animations ----------
-// The mesh is modelled as strands, two diagonal families of 1px rope three pixels apart (exactly the
-// at-rest look), plus the edge ropes. A frame bends every strand through a bulge field and rasterises it
-// again, so each frame stays clean pixel art: continuous strands, nothing smeared.
+// Drawn on the sprites' art grid (one art pixel = SP.SCALE screen pixels, one world unit), like a 16-bit
+// console net: a coarse diamond mesh of solid 1-pixel strands six pixels apart, light over the grass and
+// greyer in the goal's shadow, with darker edge ropes. A frame bends every strand through a bulge field and
+// rasterises it again, so each frame stays clean pixel art: continuous strands, nothing smeared.
 // Per goal there are 12 scenarios: where the ball went in (left / centre / right) x low or high x soft or
 // hard. The animation is cartoon squash and stretch, keyed by hand (NET_KEYS): the ball punches a pointed
 // pocket into the net, it holds at full stretch, snaps back past rest, then boings a few times; the goal
@@ -266,15 +267,15 @@ function makePitch() {
 // the first time a match is drawn.
 const NET_KEYS = [0.55, 1, 1.18, 1.12, 0.45, -0.55, -0.62, -0.15, 0.42, 0.36, -0.22, -0.16, 0.09, 0];
 const NET_VIB = [2, -2, 2, -2, 1, -1, 1, -1, 0];
-const NET_FPS = 12, NET_FRAMES = NET_KEYS.length, NET_PAD = 34;
+const NET_FPS = 12, NET_FRAMES = NET_KEYS.length, NET_PAD = 17, NET_GAP = 6;
 function netGeom(top) {
-  const w = GOAL_W * RS, D = GOAL_D * RS, H = GOAL_H * RS, h = top ? D + H - 4 : D + H;
+  const w = GOAL_W, D = GOAL_D, H = GOAL_H, h = top ? D + H - 2 : D + H;
   // ropes are rows of the image; `free(Y)` is 0 where the net is tied to the frame and 1 where it can billow
   return top
-    ? { w, h, D, H, ropes: [0, h - D], shade: [h - D, h, 64], free: Y => Math.sin(Math.PI / 2 * clamp((h - Y) / (h * 0.75), 0, 1)), dir: -1,
-        lowV: h - D, highV: 4 }
-    : { w, h, D, H, ropes: [H + 2, h - 1], shade: [H, H + D, 51], free: Y => Math.sin(Math.PI / 2 * clamp(Y / (h * 0.75), 0, 1)), dir: 1,
-        lowV: h - 2, highV: D + 6 };
+    ? { w, h, D, H, ropes: [0, h - D], shade: [h - D, h], free: Y => Math.sin(Math.PI / 2 * clamp((h - Y) / (h * 0.75), 0, 1)), dir: -1,
+        lowV: h - D, highV: 2 }
+    : { w, h, D, H, ropes: [H + 1, h - 1], shade: [H, H + D], free: Y => Math.sin(Math.PI / 2 * clamp(Y / (h * 0.75), 0, 1)), dir: 1,
+        lowV: h - 1, highV: D + 3 };
 }
 const NET_SCEN = [];
 for (const pos of [0.25, 0.5, 0.75]) for (const high of [0, 1]) for (const hard of [0, 1]) NET_SCEN.push({ pos, high, hard });
@@ -284,10 +285,8 @@ function makeNetSheet(top) {
   const sheet = document.createElement('canvas'); sheet.width = cw * (NET_FRAMES + 1); sheet.height = ch * NET_SCEN.length;
   const sg = sheet.getContext('2d');
   const rgba = (r, g, b, a) => ((Math.round(a * 255) << 24) | (b << 16) | (g << 8) | r) >>> 0;
-  // the strand colour over open ground and over the net's shadow (pre-blended, as the old canvas did)
-  const MESH = rgba(248, 250, 248, 0.62), sa = G.shade[2] / 255, ma = 0.62 + sa * 0.38;
-  const MESH_SH = rgba(Math.round(248 * 0.62 / ma), Math.round(250 * 0.62 / ma), Math.round(248 * 0.62 / ma), ma);
-  const ROPE = rgba(143, 149, 143, 1), SHADE = rgba(0, 0, 0, sa);
+  const MESH = rgba(236, 240, 236, 0.78), MESH_SH = rgba(176, 184, 190, 0.85);   // strand over grass / in the goal's shadow
+  const ROPE = rgba(104, 110, 120, 1), SHADE = rgba(4, 16, 14, top ? 0.3 : 0.24);
   const cell = (sc, A) => {
     const img = sg.createImageData(cw, ch), px = new Uint32Array(img.data.buffer);
     for (let y = G.shade[0]; y < G.shade[1]; y++) for (let x = 0; x < w; x++) px[(y + P) * cw + x + P] = SHADE;   // the ground doesn't move
@@ -300,13 +299,13 @@ function makeNetSheet(top) {
       const shape = 0.6 * Math.exp(-dx * dx / bx2 - dy * dy / by2) + 0.45 * Math.exp(-dx * dx / bx2) * G.free(Y) ** 3 +
         (A > 0 ? 0.8 * Math.exp(-dx * dx / px2 - dy * dy / py2) : 0);
       const d = A * Math.sqrt(Math.sin(Math.PI * clamp(X / (w - 1), 0, 1))) * G.free(Y) * shape;
-      return [X + d * 0.5 * clamp(dx / 10, -1, 1), Y + d * G.dir];   // rubbery: it stretches sideways too
+      return [X + d * 0.5 * clamp(dx / 5, -1, 1), Y + d * G.dir];   // rubbery: it stretches sideways too
     };
     const plot = (x, y, c) => {
       x = Math.round(x) + P; y = Math.round(y) + P;
       if (x < 0 || y < 0 || x >= cw || y >= ch) return;
-      const i = y * cw + x, inSh = y - P >= G.shade[0] && y - P < G.shade[1] && x - P >= 0 && x - P < w;
-      px[i] = c === MESH && inSh ? MESH_SH : c;
+      const inSh = y - P >= G.shade[0] && y - P < G.shade[1] && x - P >= 0 && x - P < w;
+      px[y * cw + x] = c === MESH && inSh ? MESH_SH : c;
     };
     const line = (a, b, c) => {   // Bresenham between consecutive strand points, so strands never break
       let [x0, y0] = a.map(Math.round), [x1, y1] = b.map(Math.round);
@@ -314,9 +313,9 @@ function makeNetSheet(top) {
       let e = dx + dy;
       for (;;) { plot(x0, y0, c); if (x0 === x1 && y0 === y1) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } }
     };
-    // strands: x + y = c and x - y = c, every third diagonal
+    // strands: x + y = c and x - y = c, every NET_GAP-th diagonal (a diamond mesh)
     for (const fam of [1, -1]) for (let c = -h; c < w + h; c++) {
-      if (((fam > 0 ? c : c + 300) % 3 + 3) % 3) continue;
+      if (((c + (fam > 0 ? 0 : 3)) % NET_GAP + NET_GAP) % NET_GAP) continue;
       let prev = null;
       for (let y = 0; y < h; y++) {
         const x = fam > 0 ? c - y : c + y;
@@ -333,38 +332,32 @@ function makeNetSheet(top) {
   };
   NET_SCEN.forEach((sc, r) => {
     sg.putImageData(cell(sc, 0), 0, r * ch);
-    for (let f = 0; f < NET_FRAMES; f++) sg.putImageData(cell(sc, NET_KEYS[f] * (sc.hard ? 24 : 14)), (f + 1) * cw, r * ch);
+    for (let f = 0; f < NET_FRAMES; f++) sg.putImageData(cell(sc, NET_KEYS[f] * (sc.hard ? 12 : 7)), (f + 1) * cw, r * ch);
   });
   return { sheet, cw, ch, h };
 }
 const nets = { top: null, bottom: null };
 
 function drawGoal(g, ox, oy, top, t) {
+  const K = SP.SCALE;
   // a goal makes the whole frame shudder for a moment
   const na = fx.netAnim && fx.netAnim.top === top ? fx.netAnim : null;
   const f = na ? Math.floor((t - na.t0) * NET_FPS) : -1, vib = f >= 0 && f < NET_VIB.length ? NET_VIB[f] : 0;
-  const x0 = Math.round((W / 2 - GOAL_W / 2) * RS) + ox + vib, x1 = Math.round((W / 2 + GOAL_W / 2) * RS) + ox + vib;
-  const H = GOAL_H * RS, D = GOAL_D * RS;
+  const x0 = Math.round((W / 2 - GOAL_W / 2) * RS) + ox + vib, x1 = x0 + (GOAL_W - 1) * K;
+  const H = GOAL_H * K, D = GOAL_D * K;
   const net = top ? nets.top : nets.bottom;
   const gy = top ? oy : oy + L * RS;
+  const R = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
   // the frame's shadow falls along the goal line, pushed right by the low sun (like the ball's)
-  g.fillStyle = 'rgba(6,24,20,0.38)'; g.fillRect(x0 + 2, gy - 1, x1 - x0 + Math.round(GOAL_H * 0.4), 3);
-  const ny = top ? gy - D - H + 4 : gy - H;
-  // the bulge animation for this goal, if one is playing (else column 0: the net at rest)
+  R('rgba(6,24,20,0.38)', x0 + K, gy, x1 - x0 + Math.round(GOAL_H * 0.4) * K, K);
+  const ny = top ? gy - D - H + 2 * K : gy - H;
+  // the bulge animation for this goal, if one is playing (else column 0: the net at rest), blown up to the art grid
   const col = f >= 0 && f < NET_FRAMES ? f + 1 : 0;
-  g.drawImage(net.sheet, col * net.cw, (na ? na.scen : 0) * net.ch, net.cw, net.ch, x0 - NET_PAD, ny - NET_PAD, net.cw, net.ch);
-  // round posts: highlight, body, shadow side
-  const post = (x, y, h) => {
-    g.fillStyle = '#20202a'; g.fillRect(x - 2, y - 1, 6, h + 2);
-    g.fillStyle = '#ffffff'; g.fillRect(x - 1, y, 1, h);
-    g.fillStyle = '#e2e4ec'; g.fillRect(x, y, 1, h);
-    g.fillStyle = '#a2a7b6'; g.fillRect(x + 1, y, 2, h);
-  };
-  post(x0, gy - H, H + 1); post(x1, gy - H, H + 1);
-  g.fillStyle = '#20202a'; g.fillRect(x0 - 2, gy - H - 3, x1 - x0 + 6, 5);
-  g.fillStyle = '#ffffff'; g.fillRect(x0 - 1, gy - H - 2, x1 - x0 + 4, 1);
-  g.fillStyle = '#e2e4ec'; g.fillRect(x0 - 1, gy - H - 1, x1 - x0 + 4, 1);
-  g.fillStyle = '#a2a7b6'; g.fillRect(x0 - 1, gy - H, x1 - x0 + 4, 1);
+  g.drawImage(net.sheet, col * net.cw, (na ? na.scen : 0) * net.ch, net.cw, net.ch, x0 - NET_PAD * K, ny - NET_PAD * K, net.cw * K, net.ch * K);
+  // posts and bar in art pixels: dark outline, white face, grey shaded side
+  for (const x of [x0, x1]) { R(OUTLINE, x - K, gy - H, 4 * K, H + K); R('#ffffff', x, gy - H, K, H); R('#aeb3c0', x + K, gy - H, K, H); }
+  R(OUTLINE, x0 - K, gy - H - 3 * K, x1 - x0 + 4 * K, 4 * K);
+  R('#ffffff', x0, gy - H - 2 * K, x1 - x0 + 2 * K, K); R('#aeb3c0', x0, gy - H - K, x1 - x0 + 2 * K, K);
 }
 
 function drawFlags(g, ox, oy, t) {
@@ -392,7 +385,8 @@ const CYCLES = { run: 8, sprint: 8, jog: 8, dribble: 8, callrun: 8, walk: 8, tru
 // Poses for standing about (or a brief moment, like a first touch): shown while moving faster than this
 // (in PACE-free speed units) they'd slide across the grass with the legs still, so he runs instead.
 const STILL_POSES = { idle: 8, hips: 8, look: 8, tired: 8, stretch: 8, socks: 8, warm: 8, clap: 8, sad: 8, hug: 8, handshake: 8,
-  applaud: 8, wave: 8, gloves: 8, organise: 8, ready: 8, hold: 8, shield: 8, trap: 30, chest: 30, complain: 30, windup: 45 };
+  applaud: 8, wave: 8, gloves: 8, organise: 8, ready: 8, hold: 8, shield: 8, trap: 30, chest: 30, complain: 30, windup: 45,
+  quad: 8, armcircle: 8, wipe: 8, shrug: 8, despair: 25 };
 const RUNNING_CELEBRATIONS = [1, 4, 11, 12];   // lk.cel types that are done on the move
 function drawPlayer(g, p, X, Y, G, clock) {
   const lk = SP.looks(p);
@@ -404,7 +398,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
   if (p.state === 'ok' && p._fouled) { p._fouled = false; p._complainT = clock + 0.9; }
   if (p.state !== 'dive') p._diveKind = null;
 
-  if (p.state === 'slide') pose = 'slide';
+  if (p.state === 'slide') { pose = 'slide'; f = p.stateT > 0.32 ? 0 : p.stateT > 0.1 ? 1 : 2; }   // down, in, sitting up
   else if (p.state === 'dive') {
     if (!p._diveKind) {   // pick the dive from the height of the ball and how far he has to go
       const hz = b ? b.z : 0, far = Math.abs(p.vx) > 140;
@@ -418,15 +412,17 @@ function drawPlayer(g, p, X, Y, G, clock) {
     // locomotion: walk / jog / run / sprint
     pose = spd > 72 ? 'sprint' : spd > 56 ? 'run' : spd > 36 ? 'jog' : spd > 8 ? 'walk' : 'idle';
     if (pose === 'idle') {
-      const v = Math.floor((clock + idx * 1.7) / 3.5) % 7;
-      pose = ['idle', 'hips', 'look', 'idle', 'tired', 'stretch', 'socks'][v];
-      if (v === 6 && (idx & 1)) pose = 'idle';
+      // standing about: everyone fidgets, each at his own moments (the list is walked at a per-player offset)
+      const IDLES = ['idle', 'hips', 'look', 'idle', 'tired', 'stretch', 'socks', 'idle', 'quad', 'armcircle', 'look', 'wipe', 'idle', 'shrug'];
+      const v = (Math.floor((clock + idx * 1.7) / 3.5) + idx * 5) % IDLES.length;
+      pose = IDLES[v];
+      if (pose === 'socks' && (idx & 1)) pose = 'idle';
     }
     if (gk && G && (st === 'play' || st === 'setpiece')) {
       pose = spd > 45 ? 'run' : spd > 8 ? 'shuffle' : 'ready';
       if (spd <= 8 && b && Math.hypot(b.x - p.x, b.y - p.y) > 220) pose = ['ready', 'gloves', 'organise'][Math.floor((clock + idx) / 3) % 3];
     }
-    if (p.forcePose) pose = p.forcePose;
+    if (p.forcePose) pose = p.forcePose === 'flag' && spd > 8 ? 'callrun' : p.forcePose;   // linesman: flag up on the run
     if (G && p.team) {
       if (st === 'setpiece' && G.sp.type === 'kickoff' && p !== G.sp.taker && spd < 8 && !gk) pose = 'warm';
       if (st === 'play' && b.owner === p && !gk) pose = spd > 20 ? 'dribble' : 'idle';
@@ -443,7 +439,10 @@ function drawPlayer(g, p, X, Y, G, clock) {
       }
       if (gk && p.threat && st === 'play' && b.owner !== p) pose = Math.hypot(b.x - p.x, b.y - p.y) < 26 ? 'starfish' : 'block';
       if (p._trapT > clock) pose = p._chest ? 'chest' : 'trap';
+      if (p._skillT > clock) { pose = 'skill'; const r = (p._skillT - clock) / 0.42; f = r > 0.66 ? 0 : r > 0.33 ? 1 : 2; }
+      if (p._pokeT > clock) { pose = 'poke'; f = p._pokeT - clock > 0.12 ? 0 : 1; }
       if (p._complainT > clock) pose = 'complain';
+      if (p._missT > clock && !gk && st !== 'goal') pose = 'despair';
       if (p.stun > 0 && spd > 8) pose = 'stumble';
       if (gk && p._catchT > clock) { pose = 'catch'; f = p._catchT - clock > 0.2 ? 1 : 0; }
       if (gk && p._saveT > clock) pose = p._saveHigh ? 'punch' : 'parry';
@@ -485,10 +484,21 @@ function drawPlayer(g, p, X, Y, G, clock) {
       fx = p.fx; fy = p.fy;
     }
     const cad = lk.run.cad;
-    if (['run', 'sprint', 'jog', 'dribble', 'callrun'].includes(pose)) f = Math.floor(p.anim / (pose === 'jog' ? cad * 0.8 : cad)) % 8;
-    else if (pose === 'tiredrun') f = Math.floor(p.anim / (cad * 0.7)) % 8;
+    // running toward or away from the camera the stride hardly shows, so at speed the feet seemed to skate:
+    // the legs turn over faster the more he faces up or down the screen
+    // (built up step by step: dividing his whole distance run by a factor that changes as he turns would jump
+    // the cycle about, or freeze it)
+    const cv = 1 - 0.35 * fy * fy / (fx * fx + fy * fy || 1);
+    const da = p.anim - (p._lastAnim === undefined ? p.anim : p._lastAnim);
+    p._lastAnim = p.anim; p._stride = (p._stride || 0) + Math.max(0, da) / cv;
+    if (['run', 'sprint', 'jog', 'dribble', 'callrun'].includes(pose)) f = Math.floor(p._stride / (pose === 'jog' ? cad * 0.8 : cad)) % 8;
+    else if (pose === 'tiredrun') f = Math.floor(p._stride / (cad * 0.7)) % 8;
+    else if (pose === 'despair' || pose === 'sad') f = Math.floor(clock * 2.2 + idx * 0.37) % 2;
+    else if (pose === 'quad' || pose === 'wipe') f = Math.floor(clock * 1.3 + idx * 0.37) % 2;
+    else if (pose === 'armcircle') f = Math.floor(clock * 4 + idx * 0.37) % 2;
+    else if (pose === 'shrug') f = Math.floor(clock * 2 + idx * 0.37) % 2;
     else if (pose === 'tired') f = Math.floor(clock * 2.5 + idx * 0.37) % 2;
-    else if (pose === 'walk' || pose === 'trudge') f = Math.floor(p.anim / 2.4) % 8;
+    else if (pose === 'walk' || pose === 'trudge') f = Math.floor(p._stride / 2.4) % 8;
     else if (pose === 'handshake') f = Math.floor(clock * 7) % 2;
     else if (pose === 'applaud' || pose === 'wave') f = Math.floor(clock * 5 + idx * 0.37) % 2;
     else if (pose === 'hug') f = Math.floor(clock * 2.5 + idx * 0.5) % 2;
@@ -527,7 +537,9 @@ function drawPlayer(g, p, X, Y, G, clock) {
     const n = SP.playerSprite(p, pose, (f + 1) % CYCLES[pose], sec, extra, shadowed, true);
     if (n.made) { n.made = false; spriteBudget--; }
   }
-  g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, Y - SP.AY * K - (p.jump > 0 ? 6 : 0), SP.SPR * K, SP.SPR * K);
+  // bouncy runners spring an extra pixel off the ground on each stride (the hand-drawn frames can't show it)
+  const bob = lk.run.bounce >= 1.4 && (pose === 'run' || pose === 'sprint' || pose === 'jog' || pose === 'dribble') && (f & 3) < 2 ? K : 0;
+  g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, Y - SP.AY * K - (p.jump > 0 ? 6 : 0) - bob, SP.SPR * K, SP.SPR * K);
   return e;
 }
 
@@ -789,20 +801,27 @@ function event(e, G) {
     case 'kick': {
       const p = b.lastTouch;
       if (p) {
-        p._kickType = e.data >= 230 ? 'shot' : 'pass';
+        p._kickType = e.data >= 230 * S.PACE ? 'shot' : 'pass';   // (kick speeds scale with PACE)
         p._kickZ = b.z; p._bike = b.z > 12 && Math.random() < 0.35;
         p._gkDist = p.role === 'GK' ? (b.vz > 60 ? (Math.random() < 0.5 ? 'punt' : 'gkthrow') : 'gkroll') : null;
-        if (e.data > 150) turf(p.x, p.y, 5, p.fx, p.fy);
+        if (e.data > 150 * S.PACE) turf(p.x, p.y, 5, p.fx, p.fy);
       }
       break;
     }
-    case 'header': { const p = b.lastTouch; if (p) p._diveHead = p._headZ < 11 && Math.hypot(p.vx, p.vy) > 45; break; }
-    case 'catch': { const k = b.owner; if (k) k._catchT = G.clock + 0.35; break; }
-    case 'tackle': case 'foul': turf(b.x, b.y, 6); break;
+    case 'header': { const p = b.lastTouch; if (p) p._diveHead = p._headZ < 11 && Math.hypot(p.vx, p.vy) > 45 * S.PACE; break; }
+    case 'tackle': case 'foul':
+      turf(b.x, b.y, 6);
+      if (e.type === 'tackle' && b.owner && b.owner.state === 'ok') b.owner._pokeT = G.clock + 0.25;   // nicked it: the poke
+      break;
+    case 'lunge': if (e.data) e.data._pokeT = G.clock + 0.25; break;                          // a standing tackle, won or not
+    case 'skill': if (e.data) e.data._skillT = G.clock + 0.42; break;                         // a trick to beat his man
+    case 'out': if (e.data === 'goalkick') despair(G, 1.8); break;                            // wide or over
+    case 'catch': despair(G, 1.4); { const k = b.owner; if (k) k._catchT = G.clock + 0.35; } break;
     case 'crowdball': fx.ex = Math.min(1, fx.ex + 0.2); fx.exHold = 1; break;   // the crowd enjoys catching one
     case 'board': if (e.data > 60) fx.shake = Math.max(fx.shake, 1); break;
-    case 'shot': fx.ex = Math.min(1, fx.ex + 0.35); fx.exHold = 1.2; break;
+    case 'shot': fx.ex = Math.min(1, fx.ex + 0.35); fx.exHold = 1.2; fx.shooter = b.lastTouch; fx.shotT = G.clock; break;
     case 'save': case 'post':
+      if (e.type === 'save') despair(G, 1.2);
       if (e.type === 'save' && b.lastTouch && b.lastTouch.state === 'ok') { b.lastTouch._saveT = G.clock + 0.35; b.lastTouch._saveHigh = b.z > 14; }
       fx.ex = Math.min(1, fx.ex + 0.45); fx.exHold = 1.5; if (e.type === 'post') fx.shake = 2; break;
     case 'setpiece':
@@ -841,6 +860,12 @@ function event(e, G) {
     case 'halftime': fx.whistleT = 1.5; fx.banner = { kind: 'title', text: 'HALF TIME', t0: G.clock, dur: 3.5, sub: scoreLine(G) }; break;
     case 'fulltime': fx.whistleT = 2; fx.banner = { kind: 'title', text: 'FULL TIME', t0: G.clock, dur: 6, sub: scoreLine(G) }; break;
   }
+}
+// the shooter's chance has gone (wide, over, caught or saved): hands on head for a moment
+function despair(G, dur) {
+  const p = fx.shooter;
+  if (p && G.clock - fx.shotT < 3 && p.team && p.team.players.includes(p)) p._missT = G.clock + dur;
+  fx.shooter = null;
 }
 const scoreLine = G => `${G.teams[0].name} ${G.teams[0].score} - ${G.teams[1].score} ${G.teams[1].name}`;
 
@@ -910,6 +935,21 @@ function drawHud(g, G, humanColors, t) {
         drawText(g, bn.sub, sx, by + 7 * s + 20, { sc: ss, col: '#ffffff', out: '#080c1e' });
       }
     }
+  }
+}
+
+// ---------- small pixel-art bits drawn on the sprites' grid (K screen px per art pixel) ----------
+const OUTLINE = '#14101c';
+const MARKER = ['ooooooo', 'ohhhhco', '.occso.', '..oso..', '...o...'];   // the "you" arrow over the controlled player
+// a bar n of w cells full: outline, then each full cell coloured by fill(i), empty cells dark
+function bar(w, n, fill) {
+  let mid = 'o'; for (let i = 0; i < w; i++) mid += i < n ? fill(i) : 'e';
+  return ['o'.repeat(w + 2), mid + 'o', 'o'.repeat(w + 2)];
+}
+function pixelArt(g, rows, pal, x, y, K) {
+  for (let r = 0; r < rows.length; r++) for (let c = 0; c < rows[r].length; c++) {
+    const ch = rows[r][c]; if (ch === '.') continue;
+    g.fillStyle = pal[ch]; g.fillRect(x + c * K, y + r * K, K, K);
   }
 }
 
@@ -999,21 +1039,18 @@ function draw(ctx, G, humanColors) {
   drawFlags(ctx, ox, oy, t);
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
 
+  // the controlled player's marker and his legs/shot-power bar: pixel art on the sprites' own 2x grid
   for (const h of G.humans) {
     const p = h.player; if (!p) continue;
-    const X = SX(p.x), Y = SY(p.y) - (p.jump > 0 ? 6 : 0) - 49 + (Math.floor(t * 4) % 2);
-    ctx.fillStyle = '#14101c';
-    ctx.fillRect(X - 5, Y - 2, 11, 3); ctx.fillRect(X - 4, Y + 1, 9, 1); ctx.fillRect(X - 3, Y + 2, 7, 1); ctx.fillRect(X - 2, Y + 3, 5, 1); ctx.fillRect(X - 1, Y + 4, 3, 1);
-    ctx.fillStyle = humanColors[h.src];
-    ctx.fillRect(X - 4, Y - 1, 9, 2); ctx.fillRect(X - 3, Y + 1, 7, 1); ctx.fillRect(X - 2, Y + 2, 5, 1); ctx.fillRect(X - 1, Y + 3, 3, 1);
-    ctx.fillStyle = 'rgba(255,255,255,0.6)'; ctx.fillRect(X - 4, Y - 1, 9, 1);
-    if (h.charging) {
-      const w = Math.round(clamp(h.fireT / S.CHARGE_TIME, 0, 1) * 26);
-      ctx.fillStyle = '#14101c'; ctx.fillRect(X - 15, Y - 10, 30, 6);
-      for (let i = 0; i < w; i++) { ctx.fillStyle = CYCLE[Math.min(6, Math.floor(i / 26 * 3))]; ctx.fillRect(X - 13 + i, Y - 9, 1, 4); }
+    const K = SP.SCALE, X = SX(p.x) - K * 4, top = SY(p.y) - SP.AY * K + 20 * K - (p.jump > 0 ? 6 : 0) + (Math.floor(t * 4) % 2) * K;
+    const col = (humanColors && humanColors[h.src]) || '#ffe14a';
+    pixelArt(ctx, MARKER, { o: OUTLINE, h: shade(col, 0.45), c: col, s: shade(col, -0.3) }, X, top - 5 * K, K);
+    if (h.charging) {   // shot power: fills left to right, yellow to red
+      const n = Math.round(clamp(h.fireT / S.CHARGE_TIME, 0, 1) * 13);
+      pixelArt(ctx, bar(13, n, i => (i < 5 ? 'y' : i < 10 ? 'r' : 'R')), { o: OUTLINE, e: '#3a3448', y: '#ffe14a', r: '#ff9a2a', R: '#ff4a4a' }, X - 3 * K, top - 9 * K, K);
     } else if (p.energy < 0.995) {   // this player's sprint legs left (red while they recover from empty)
-      ctx.fillStyle = '#14101c'; ctx.fillRect(X - 8, Y - 7, 17, 4);
-      ctx.fillStyle = p.tired ? '#ff5a3a' : '#7dff7a'; ctx.fillRect(X - 7, Y - 6, Math.round(p.energy * 15), 2);
+      const n = Math.round(p.energy * 9);
+      pixelArt(ctx, bar(9, n, () => (p.tired ? 'r' : 'g')), { o: OUTLINE, e: '#3a3448', g: '#7dff7a', r: '#ff5a3a' }, X - K, top - 9 * K, K);
     }
   }
   // fade to black as the teams go in at half time, and back up for the second-half kick-off

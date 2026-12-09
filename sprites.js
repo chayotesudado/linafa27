@@ -83,8 +83,12 @@ function looks(p) {
     let style = HAIR_WEIGHTED[h % HAIR_WEIGHTED.length];
     if ((style === 'dreads' || style === 'afro') && sk === SKIN_PAL[0]) style = style === 'afro' ? 'mullet' : 'long';
     const facial = (h >>> 13) % 9 === 0 ? 'beard' : t < 2 ? 'moustache' : null;
-    p._look = { style, facial, cel: (h >>> 4) % 13 === 12 || (h >>> 4) % 9 === 0 ? 12 : (h >>> 4) % 12, sad: (h >>> 7) % 5,
+    // a second hash for the technique picks, so they don't line up with the looks
+    const h2 = hashStr(p.name + '@');
+    p._look = { style, facial, cel: (h2 >>> 15) % CEL_TYPES, sad: (h2 >>> 20) % SAD_TYPES,
       run: RUN_STYLES[(h >>> 19) % RUN_STYLES.length],
+      // how he strikes it, passes, heads, tackles, nicks it off you, beats a man, and fidgets
+      shot: h2 % 5, pass: (h2 >>> 3) % 3, head: (h2 >>> 5) % 3, slide: (h2 >>> 7) % 4, poke: (h2 >>> 9) % 2, skill: (h2 >>> 11) % 3,
       s: sk[0], S: sk[1], k: hr[0], K: hr[1] };
     p._look.q = mix(hr[0], sk[0], 0.45);          // crop: hair with skin showing through
     p._look.l = mix(sk[0], '#ffffff', 0.35);      // scalp shine
@@ -146,7 +150,13 @@ const RUN_STYLES = [
   RS({ swing: 0.5, elbow: 30, lean: 4, bounce: 0.6, cad: 3.8, head: 6 }), // lazy
   RS({ lean: 16, head: 10, abd: 14, elbow: 100 }),                      // hunched
   RS({ stride: 1.1, bounce: 1.8, swing: 0.9, roll: 3, head: -4 }),      // floaty
+  RS({ bounce: 2.0, heel: 0.5, lean: 3, stride: 0.9, cad: 2.9 }),        // on his toes
+  RS({ elbow: 112, abd: 30, swing: 1.1 }),                              // chicken wings
+  RS({ swing: 1.6, elbow: 50, abd: 20, roll: 2 }),                      // flappy
+  RS({ stride: 1.25, lean: 13, swing: 1.2, cad: 4.2, fold: 1.1 }),      // powerhouse
+  RS({ stride: 0.85, swing: 0.4, elbow: 95, abd: 4, lean: 6, cad: 3.0 }), // arms tucked in
 ];
+const CEL_TYPES = 21, SAD_TYPES = 8;
 
 // Natural stride: the stance leg stays fairly straight while the swing leg folds just after
 // toe-off (thigh still behind, moving forward), then reaches out ahead.
@@ -190,6 +200,14 @@ function poseParams(name, f, lk, extra) {
     case 'stretch': both([176, f ? 20 : 40, f ? 22 : 12], [0, 0, 8]); P.lean = f ? -6 : 0; P.headPitch = -12; break;
     case 'socks': // pulling his socks up
       P.rArm = [70, 0, 4]; P.lArm = [55, 10, 12]; P.lean = 62; P.lLeg = [2, 4, 6]; P.rLeg = [-14, 4, 6]; P.headPitch = 10; break;
+    case 'quad': // stretching a thigh: foot held up behind
+      P.rLeg = [-24, 150, 4]; P.lLeg = [0, 4, 6]; P.rArm = [-34, 40, 14]; P.lArm = [30, 10, 50]; P.lean = 4 + f * 2; break;
+    case 'armcircle': // loosening the shoulders
+      P.lArm = [f ? 170 : 40, 10, 30]; P.rArm = [f ? 40 : 170, 10, 30]; P.lLeg = [3, 4, 8]; P.rLeg = [-3, 4, 8]; break;
+    case 'wipe': // sweat off the brow
+      P.rArm = [110, 150 - f * 20, 40]; P.lArm = [-6, 18, 12]; P.lLeg = [2, 4, 6]; P.rLeg = [-2, 4, 6]; P.headPitch = -6 + f * 6; P.face = 'effort'; break;
+    case 'shrug': // "what was that?"
+      both([20, 90, 60 + f * 20], [2, 4, 8]); P.headYaw = f ? 20 : -20; P.lift = f; break;
     case 'warm': // bouncing on the toes before kick-off
       both([10, 30, 14], [6, 14 + f * 14, 6]); P.lift = f ? 0 : 2; P.hairBob = f ? 1 : -1; break;
     // ---- moving
@@ -224,14 +242,43 @@ function poseParams(name, f, lk, extra) {
     case 'chest': both([30, 30, 52], [6, 16, 8]); P.lean = -18; P.headPitch = 26; break;
     case 'windup':
       P.rLeg = [-38, 100, 6]; P.lLeg = [10, 18, 6]; P.lArm = [58, 30, 45]; P.rArm = [-32, 25, 40]; P.lean = 6; P.face = 'tongue'; break;
-    case 'kick': case 'shot': {
-      const Lg = [[52, 30], [86, 6], [38, 40]][f];
-      P.rLeg = [Lg[0], Lg[1], 4]; P.lLeg = [-8, 20, 6];
-      P.lArm = [45, 30, 60]; P.rArm = [-40, 20, 50]; P.lean = f === 1 ? -14 : -4; P.face = 'tongue'; break;
+    case 'kick': case 'shot': {   // f: 0 backswing, 1 strike, 2 follow-through; lk.shot is his technique
+      const st = lk.shot || 0;
+      if (st === 1) {          // thunderbolt: a huge backswing, then falls away on the follow-through
+        const Lg = [[-40, 105], [110, 4], [74, 28]][f];
+        P.rLeg = [Lg[0], Lg[1], 4]; P.lLeg = [-6, 24, 8]; P.lArm = [70, 20, 82]; P.rArm = [-50, 30, 70];
+        P.lean = [8, -22, -14][f]; P.lift = f === 2 ? 2 : 0; P.face = 'shout';
+      } else if (st === 2) {   // toe-poke: a quick stab, no backswing to speak of
+        const Lg = [[12, 52], [50, 4], [32, 22]][f];
+        P.rLeg = [Lg[0], Lg[1], 2]; P.lLeg = [-4, 20, 6]; P.lArm = [32, 42, 30]; P.rArm = [-20, 40, 30];
+        P.lean = 12; P.headPitch = 18; P.face = 'tongue';
+      } else if (st === 3) {   // curler: the inside of the foot wrapped round it, leaning away
+        P.rLeg = [[30, 50, 12], [62, 10, -32], [42, 30, -42]][f]; P.lLeg = [-6, 20, 8];
+        P.lArm = [62, 20, 86]; P.rArm = [-20, 20, 40]; P.roll = 10; P.lean = -4; P.face = 'tongue';
+      } else if (st === 4) {   // leans right back and leathers it
+        const Lg = [[-24, 92], [98, 0], [82, 20]][f];
+        P.rLeg = [Lg[0], Lg[1], 4]; P.lLeg = [4, 30, 8]; both([92, 30, 62], null);
+        P.lean = [2, -28, -22][f]; P.headPitch = -10; P.face = 'effort';
+      } else {                 // through the laces
+        const Lg = [[52, 30], [86, 6], [38, 40]][f];
+        P.rLeg = [Lg[0], Lg[1], 4]; P.lLeg = [-8, 20, 6];
+        P.lArm = [45, 30, 60]; P.rArm = [-40, 20, 50]; P.lean = f === 1 ? -14 : -4; P.face = 'tongue';
+      }
+      break;
     }
-    case 'pass': { // inside of the foot: the leg swings forward and across
-      const Lg = [[22, 22, -6], [38, 12, -24], [20, 24, -10]][f];
-      P.rLeg = Lg; P.lLeg = [-4, 16, 6]; P.lArm = [20, 25, 32]; P.rArm = [-10, 25, 28]; P.lean = 2; P.headPitch = 16; break;
+    case 'pass': {
+      const ps = lk.pass || 0;
+      if (ps === 1) {          // outside of the foot: a flick out with the toes turned in
+        P.rLeg = [[18, 30, 12], [32, 12, 32], [16, 24, 20]][f]; P.lLeg = [-4, 16, 6];
+        P.lArm = [14, 25, 44]; P.rArm = [-6, 25, 20]; P.roll = -6; P.lean = 4; P.headPitch = 14;
+      } else if (ps === 2) {   // dinked: the foot slides under it, leaning back
+        P.rLeg = [[-10, 60, 2], [50, 28, 2], [62, 18, 2]][f]; P.lLeg = [-2, 22, 6];
+        both([30, 30, 50], null); P.lean = [4, -12, -10][f]; P.headPitch = 6;
+      } else {                 // inside of the foot: the leg swings forward and across
+        P.rLeg = [[22, 22, -6], [38, 12, -24], [20, 24, -10]][f]; P.lLeg = [-4, 16, 6];
+        P.lArm = [20, 25, 32]; P.rArm = [-10, 25, 28]; P.lean = 2; P.headPitch = 16;
+      }
+      break;
     }
     case 'volley': // leaning away, leg swinging round at hip height
       P.rLeg = [[50, 40, 40], [75, 6, 62], [40, 30, 30]][f]; P.lLeg = [-6, 18, 4]; P.lArm = [40, 20, 75]; P.rArm = [-20, 20, 55];
@@ -239,10 +286,47 @@ function poseParams(name, f, lk, extra) {
     case 'bicycle': // upside down, legs scissoring over the head
       P.pitch = [-100, -165, -215][f]; P.rLeg = [[60, 60, 4], [140, 8, 4], [120, 30, 4]][f]; P.lLeg = [[110, 20, 4], [50, 80, 4], [40, 60, 4]][f];
       both([-60, 10, 62], null); P.lift = [6, 11, 5][f]; P.face = 'effort'; break;
-    case 'head':
-      if (f === 0) { P.lLeg = [25, 65, 8]; P.rLeg = [12, 75, 8]; both([80, 45, 50], null); P.lean = 6; P.headPitch = -18; }
-      else { P.lLeg = [18, 40, 8]; P.rLeg = [5, 50, 8]; both([55, 50, 48], null); P.lean = 22; P.headPitch = 28; }
+    case 'head': {
+      const hs = lk.head || 0;
+      if (hs === 1) {          // glancing flick-on: neck turned, arms for balance
+        if (f === 0) { P.lLeg = [20, 55, 8]; P.rLeg = [8, 60, 8]; P.lArm = [90, 30, 60]; P.rArm = [60, 40, 40]; P.headPitch = -20; P.headYaw = -30; }
+        else { P.lLeg = [16, 36, 8]; P.rLeg = [4, 44, 8]; P.lArm = [70, 30, 62]; P.rArm = [40, 40, 42]; P.headPitch = -6; P.headYaw = 40; P.roll = 8; }
+      } else if (hs === 2) {   // arched right back, then everything through it
+        if (f === 0) { P.lLeg = [10, 70, 8]; P.rLeg = [-10, 80, 8]; both([40, 60, 60], null); P.lean = -22; P.headPitch = -34; }
+        else { P.lLeg = [30, 40, 8]; P.rLeg = [18, 46, 8]; both([-30, 30, 40], null); P.lean = 34; P.headPitch = 34; }
+      } else {
+        if (f === 0) { P.lLeg = [25, 65, 8]; P.rLeg = [12, 75, 8]; both([80, 45, 50], null); P.lean = 6; P.headPitch = -18; }
+        else { P.lLeg = [18, 40, 8]; P.rLeg = [5, 50, 8]; both([55, 50, 48], null); P.lean = 22; P.headPitch = 28; }
+      }
       P.face = 'effort'; break;
+    }
+    case 'poke': {   // nicking it off a man: f 0 the reach, 1 recovering; lk.poke is his way of doing it
+      if (lk.poke) {           // shoulder in, lean on him and hook it away
+        P.roll = f ? 8 : 18; P.lean = 14; P.lArm = [30, 90, 10]; P.rArm = [20, 30, 40]; P.rLeg = [f ? 24 : 40, 30, -14]; P.lLeg = [-12, 36, 12];
+      } else {                 // a long telescopic leg lunge
+        P.lean = f ? 16 : 26; P.rLeg = [f ? 40 : 66, f ? 26 : 8, -8]; P.lLeg = [-20, 44, 6]; P.lArm = [-30, 30, 40]; P.rArm = [30, 30, 50];
+        P.headPitch = 16;
+      }
+      P.face = 'angry'; break;
+    }
+    case 'skill': {  // taking a man on: f 0-2; lk.skill picks the trick
+      const sk = lk.skill || 0;
+      if (sk === 0) {          // stepover: the foot circles round the ball, the body sells it
+        P.rLeg = [[24, 40, -30], [30, 46, 24], [10, 20, 8]][f]; P.lLeg = [-6, 24, 8]; P.roll = [-10, 10, 0][f];
+        both([20, 30, 46], null); P.lean = 10; P.headPitch = 14;
+      } else if (sk === 1) {   // drag-back: sole on the ball, rolled back the way he came
+        P.rLeg = [[30, 10, 4], [-24, 20, 4], [-30, 30, 8]][f]; P.lLeg = [-4, 30, 8];
+        P.lArm = [40, 40, 50]; P.rArm = [-10, 30, 40]; P.lean = [4, -10, 8][f]; P.headYaw = [0, -30, -50][f];
+      } else {                 // heel flick over his own head
+        P.rLeg = [[10, 40, 4], [-56, 130, 4], [-20, 60, 4]][f]; P.lLeg = [6, 24, 8];
+        both([30, 40, 56], null); P.lean = [6, 22, 12][f]; P.lift = f === 1 ? 2 : 0; P.headPitch = -6;
+      }
+      P.face = 'tongue'; break;
+    }
+    case 'despair': // a chance gone: hands on head, rocking back (lk.sad picks how bad he takes it)
+      if (lk.sad % 2) { both([150, 140, 46], [2, 4, 6]); P.lean = -10; P.headPitch = -24 + f * 6; P.roll = f ? 3 : -3; }
+      else { both([40, 20, 20], [14, 24, 8]); P.lean = 30 + f * 4; P.headPitch = 24; }   // doubled over
+      P.face = 'sad'; break;
     case 'divehead': // full-length diving header
       P.pitch = 82; both([-35, 10, 34], [-15, 12, 6]); P.headPitch = -60; P.lift = 4; P.face = 'effort'; break;
     case 'throw': // 0 ball held up, 1 wound back behind the head, 2 released with the weight going through
@@ -321,7 +405,10 @@ function poseParams(name, f, lk, extra) {
       else if (lk.sad === 1) { both([-18, 105, 42], null); P.headPitch = 32; P.lean = 9; }
       else if (lk.sad === 2) { both([118, 150, 18], [0, 92, 6]); P.lean = 34; P.headPitch = 30; }   // on his knees, head in hands
       else if (lk.sad === 3) { P.pitch = -86; both([170, 30, 25], null); P.lLeg = [0, 6, 12]; P.rLeg = [10, 30, 10]; } // flat out
-      else { both([-40, 0, 34], null); P.lLeg = [88, 0, 10]; P.rLeg = [88, 30, 14]; P.lean = -14; P.headPitch = 30; } // sat on the grass
+      else if (lk.sad === 4) { both([-40, 0, 34], null); P.lLeg = [88, 0, 10]; P.rLeg = [88, 30, 14]; P.lean = -14; P.headPitch = 30; } // sat on the grass
+      else if (lk.sad === 5) { both([128, 150, 12], [2, 4, 6]); P.headPitch = 30; P.lean = 4; }   // shirt pulled up over his face
+      else if (lk.sad === 6) { P.rLeg = f ? [40, 20, 4] : [-12, 30, 4]; P.lLeg = [0, 6, 6]; both([-6, 10, 8], null); P.headPitch = 34; P.lean = 6; } // kicking the turf
+      else { both([30, 20, 24], [60, 120, 10]); P.lean = 30; P.headPitch = 36; }                  // crouched, staring at the grass
       break;
     case 'celebrate': {
       P.face = f % 2 ? 'shout' : 'happy';
@@ -338,14 +425,35 @@ function poseParams(name, f, lk, extra) {
       else if (c === 9) { P.rArm = [150, 160, 30]; P.lArm = [0, 10, 8]; both(null, [0, 0, 4]); P.headPitch = -10; P.face = 'neutral'; } // salute
       else if (c === 10) { both([55, 100, 4], [4, 8, 8]); P.roll = f % 2 ? 7 : -7; P.lean = 6; P.face = 'happy'; }      // rocking the baby
       else if (c === 11) { P.pitch = 86; both([172, 0, 22], [0, 6, 8]); P.headPitch = -60; P.face = 'shout'; }          // belly slide
-      else {                                                                                                         // the Shearer
+      else if (c === 12) {                                                                                          // the Shearer
         runLegs(P, f * 2, 0.6); P.rArm = [180, 0, 3]; P.lArm = [-6, 18, 10]; P.lean = 2; P.headPitch = -10; P.face = 'happy';
         P.lift = f % 2;
       }
+      else if (c === 13) { const a = f % 2; P.roll = [8, -8, 8, -8][f]; P.lArm = a ? [120, 60, 40] : [40, 80, 40]; P.rArm = a ? [40, 80, 40] : [120, 60, 40]; P.lLeg = [6, a ? 40 : 10, 8]; P.rLeg = [6, a ? 10 : 40, 8]; P.lift = a; P.face = 'happy'; } // samba
+      else if (c === 14) { both([115, 125, 75], [4, 6, 8]); P.headYaw = f < 2 ? 25 : -25; P.lean = -6; P.face = 'shout'; }  // cupping his ears to the crowd
+      else if (c === 15) { both([72, 125, 6], [2, 4, 6]); P.lean = -4; P.lift = f % 2; P.face = 'happy'; }                // heart hands
+      else if (c === 16) { both([90, 150, 88], [6, 8, 10]); P.lean = -8; P.roll = f % 2 ? 4 : -4; P.face = 'shout'; }      // flexing
+      else if (c === 17) { P.rArm = [140, 10, 60]; P.lArm = [100, 140, -20]; P.headPitch = 30; P.lean = 8; P.lLeg = [4, 10, 10]; P.rLeg = [-6, 10, 10]; P.lift = f % 2 ? 0 : 1; } // the dab
+      else if (c === 18) { if (f < 2) { P.rArm = [60, 150, -15]; P.headPitch = 24; } else { P.rArm = [150, 0, 30]; P.headPitch = -16; } P.lArm = [6, 18, 14]; P.face = 'happy'; } // kisses the badge, points up
+      else if (c === 19) { P.lean = f % 2 ? 50 : 34; P.rArm = [60, 90, -10]; P.lArm = [20, 10, 50]; P.lLeg = [0, 4, 6]; P.rLeg = [-20, 10, 6]; P.headPitch = 10; P.face = 'happy'; } // takes a bow
+      else { const a = f % 2; P.lArm = [a ? 160 : 70, 30, 40]; P.rArm = [a ? 70 : 160, 30, 40]; P.headPitch = -20; P.lift = a; P.face = 'shout'; } // conducting the crowd
       break;
     }
-    case 'slide':
-      P.pitch = -62; P.lLeg = [86, 4, 6]; P.rLeg = [70, 72, 10]; P.lArm = [-55, 10, 38]; P.rArm = [42, 42, 42]; P.headPitch = 25; P.face = 'angry'; break;
+    case 'slide': {  // f: 0 going down, 1 sliding in, 2 sitting up; lk.slide is his style
+      const st = lk.slide || 0, k = [0.55, 1, 0.75][f];
+      P.pitch = [-30, -62, -44][f]; P.headPitch = 25; P.face = 'angry';
+      if (st === 1) {          // two-footed, arms back on the turf
+        both([-70, 10, 30], [86 * k, 6, 4]); P.pitch -= 4;
+      } else if (st === 2) {   // on the hip, one leg hooked round
+        P.roll = 26; P.lLeg = [80 * k, 8, 10]; P.rLeg = [40, 80, 20]; P.lArm = [-40, 10, 60]; P.rArm = [60, 50, 30];
+      } else if (st === 3) {   // scissors: legs apart in the air
+        P.lLeg = [86 * k, 4, 16]; P.rLeg = [40, 70, 22]; P.lArm = [-50, 10, 46]; P.rArm = [30, 40, 50]; P.lift = f === 1 ? 2 : 0;
+      } else {
+        P.lLeg = [86 * k, 4, 6]; P.rLeg = [70, 72, 10]; P.lArm = [-55, 10, 38]; P.rArm = [42, 42, 42];
+      }
+      if (f === 2) P.face = 'shout';
+      break;
+    }
     case 'fall':
       P.pitch = -38; both([150, 30, 58], null); P.lLeg = [42, 32, 10]; P.rLeg = [16, 10, 10]; P.face = 'shout'; break;
     case 'down':
@@ -868,9 +976,9 @@ Atlas.prototype.put = function (src) {
 };
 // still on its page? (false once that page has been recycled)
 const live = e => e.gen === e.page.gen;
-// room for every sprite a whole match uses (~7,600 measured; 80 pages of 1 MB): a smaller atlas recycles
+// room for every sprite a whole match uses (~7,600 measured before the extra techniques; 100 pages of 1 MB): a smaller atlas recycles
 // pages all match long, and each rebuilt sprite costs pixel reads plus a texture re-upload in Firefox
-const playerAtlas = new Atlas(8000, SPR, SPR);
+const playerAtlas = new Atlas(10000, SPR, SPR);
 const playerScratch = scratch(SPR, SPR);
 
 // Low sun from the upper left: brighten each sprite's lit edge (left side, and tops of heads and

@@ -947,7 +947,7 @@ function standTackle(h, p) {
   h.tackleCD = 0.55;
   const b = G.ball, o = b.owner, d = dist(p, b);
   const [ux, uy] = norm(b.x - p.x, b.y - p.y);
-  p.fx = ux; p.fy = uy; p.kickAnim = 0.2;
+  p.fx = ux; p.fy = uy; emit('lunge', p);
   p.vx = ux * p.speed * 1.3; p.vy = uy * p.speed * 1.3;   // the lunge
   if (!o || o.team === p.team || o.role === 'GK' || d > 13) return;
   const [mx, my] = Math.hypot(o.vx, o.vy) > 10 ? norm(o.vx, o.vy) : [o.fx, o.fy];
