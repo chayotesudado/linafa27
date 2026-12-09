@@ -387,6 +387,7 @@ const facingSec = (fx, fy) => ((Math.round(Math.atan2(fy, fx) / (Math.PI / 4)) %
 
 // Picks the animation for a player from what he is doing. Cosmetic timers (first touch, complaining,
 // keeper saves...) live on the player object as _fields; the simulation never reads them.
+let spriteBudget = 3;   // new player sprites allowed this frame (reset in draw)
 function drawPlayer(g, p, X, Y, G, clock) {
   const lk = SP.looks(p);
   let pose, f = 0, fx = p.fx, fy = p.fy, extra = 0;
@@ -487,8 +488,15 @@ function drawPlayer(g, p, X, Y, G, clock) {
     if (pose === 'sad' && (lk.sad === 3 || lk.sad === 4)) { fx = p.x < Sim.W / 2 ? 1 : -1; fy = 0; }   // flat out / sat down read best side-on
   }
   p._lastPose = pose;
-  const e = SP.playerSprite(p, pose, f, facingSec(fx, fy), extra, p.y < SHADE_Y || p.x < SHADE_X);   // feet in the stands' shadow
   const K = SP.SCALE;
+  // off screen: nothing to draw, and no sprite gets built for him
+  if (X < -SP.AX * K || X > CW + SP.AX * K || Y < -(SP.SPR - SP.AY) * K || Y > CH + SP.AY * K + 8) return null;
+  // only a few new sprites a frame: past that, show the last one he had for a frame or two
+  const shadowed = p.y < SHADE_Y || p.x < SHADE_X;   // feet in the stands' shadow
+  let e = SP.playerSprite(p, pose, f, facingSec(fx, fy), extra, shadowed, spriteBudget > 0 || !p._lastSprite || !SP.live(p._lastSprite));
+  if (!e) e = p._lastSprite;
+  else if (e.made) { e.made = false; spriteBudget--; }
+  p._lastSprite = e;
   g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, Y - SP.AY * K - (p.jump > 0 ? 6 : 0), SP.SPR * K, SP.SPR * K);
   return e;
 }
@@ -702,7 +710,7 @@ function fanLook(h, G, away) {
 
 function drawCrowd(g, G, ox, oy, t) {
   const x0 = cam.x - VW / 2 - 12, x1 = cam.x + VW / 2 + 12, y0 = cam.y - VH / 2 - 2, y1 = cam.y + VH / 2 + 26;
-  let budget = 40;   // new fan sprites per frame; the rest keep their old pose until there's room
+  let budget = 12;   // new fan sprites per frame (a goal changes hundreds at once); the rest keep their old pose until there's room
   const bIn = G.ball.inCrowd ? G.ball : null;
   seats((wx, wy, h, away) => {
     if (wx < x0 || wx > x1 || wy < y0 || wy > y1) return;
@@ -884,6 +892,7 @@ const prof = { on: false, t: 0, ms: {} };
 function mark(k) { if (!prof.on) return; const n = performance.now(); prof.ms[k] = (prof.ms[k] || 0) + n - prof.t; prof.t = n; }
 function draw(ctx, G, humanColors) {
   if (prof.on) prof.t = performance.now();
+  spriteBudget = 3;
   ctx.imageSmoothingEnabled = false;
   if (!nets.top) { nets.top = makeNetSheet(true); nets.bottom = makeNetSheet(false); makeBalls(); }
   if (!G) { ctx.fillStyle = '#0d130d'; ctx.fillRect(0, 0, CW, CH); return; }
@@ -951,6 +960,7 @@ function draw(ctx, G, humanColors) {
     } else if (e.goal) drawGoal(ctx, ox, oy, false, t);
     else {
       const c = drawPlayer(ctx, e.p, SX(e.p.x), SY(e.p.y), G, t);
+      if (!c) continue;
       if (e.p.linesman) drawLinesFlag(ctx, c, SX(e.p.x), SY(e.p.y), e.p);
       else if (e.p === fx.officials[0] && fx.refCard) drawRefCard(ctx, c, SX(e.p.x), SY(e.p.y));
     }

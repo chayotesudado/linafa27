@@ -835,7 +835,9 @@ Atlas.prototype.put = function (src) {
 };
 // still on its page? (false once that page has been recycled)
 const live = e => e.gen === e.page.gen;
-const playerAtlas = new Atlas(3570, SPR, SPR);
+// room for every sprite a whole match uses (~7,600 measured; 80 pages of 1 MB): a smaller atlas recycles
+// pages all match long, and each rebuilt sprite costs pixel reads plus a texture re-upload in Firefox
+const playerAtlas = new Atlas(8000, SPR, SPR);
 const playerScratch = scratch(SPR, SPR);
 
 // Low sun from the upper left: brighten each sprite's lit edge (left side, and tops of heads and
@@ -904,11 +906,13 @@ function inShadow(c) {
 
 // ---------- public: player sprite ----------
 const cache = new WeakMap();
-function playerSprite(p, pose, f, sec, extra, shadowed) {
+// mayCreate false: return null instead of drawing a sprite that isn't cached (the caller is out of budget)
+function playerSprite(p, pose, f, sec, extra, shadowed, mayCreate = true) {
   let m = cache.get(p); if (!m) { m = new Map(); cache.set(p, m); }
   const key = pose + '|' + f + '|' + sec + '|' + (extra || 0) + (shadowed ? '|s' : '');
   let e = m.get(key);
   if (!e || !live(e)) {
+    if (!mayCreate) return null;
     const { c, g } = playerScratch;
     g.clearRect(0, 0, SPR, SPR);
     const k = kitFor(p), lk = looks(p);
@@ -918,7 +922,7 @@ function playerSprite(p, pose, f, sec, extra, shadowed) {
     shadeForm(c);
     rimLight(c);
     if (shadowed) inShadow(c);
-    e = playerAtlas.put(c); e.hand = info.hand; m.set(key, e);
+    e = playerAtlas.put(c); e.hand = info.hand; e.made = true; m.set(key, e);
   }
   return e;
 }
@@ -1033,5 +1037,5 @@ function ballSprite(frame, k) {
   return c;
 }
 
-window.Sprites = { _RUN_STYLES: RUN_STYLES, playerSprite, fanSlot, ballSprite, kitFor, looks, AX, AY, SPR, SCALE, FW, FH, FX, FY, shade, hashStr };
+window.Sprites = { _RUN_STYLES: RUN_STYLES, playerSprite, live, fanSlot, ballSprite, kitFor, looks, AX, AY, SPR, SCALE, FW, FH, FX, FY, shade, hashStr };
 })();
