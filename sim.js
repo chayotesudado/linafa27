@@ -189,7 +189,8 @@ const styleLabel = def => styleOf(def.style).S.label;
 const sty = t => (t.hotT > G.clock ? t.SH : t.S);
 const countering = t => t.counterT > G.clock;
 const highFw = p => { const n = sty(p.team).fwdHigh; return n > 0 && p.role === 'FW' && p.idx >= 11 - n; };
-const pace = p => p.speed * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1);
+const TIRED_PACE = 0.72;   // legs gone (sprint energy ran out): this slow until they have partly recovered
+const pace = p => p.speed * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1);
 // pressing tires a stamina team out as each half goes on
 const fatigue = t => 1 - sty(t).stamina * clamp(G.time / G.halfLen, 0, 1);
 const ST = (t, k, v) => { t.stats[k] = (t.stats[k] || 0) + (v === undefined ? 1 : v); };

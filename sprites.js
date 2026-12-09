@@ -185,8 +185,8 @@ function poseParams(name, f, lk, extra) {
       both([4, 14 + f * 8, 9 + f * 2], null); P.sway = f * 0.4; P.lLeg = [3, 4, 6]; P.rLeg = [-3, 3, 6]; P.lean = 2 + f; break;
     case 'hips': both([-15, 105, 42], null); P.lLeg = [2, 3, 8]; P.rLeg = [-2, 3, 8]; P.lean = 1; break;
     case 'look': both([4, 16, 9], null); P.lLeg = [3, 4, 6]; P.rLeg = [-3, 3, 6]; P.headYaw = f ? -45 : 45; break;
-    case 'tired': // bent over, hands on knees
-      both([48, 8, 10], [14, 22, 8]); P.lean = 42; P.headPitch = -20; P.face = 'effort'; break;
+    case 'tired': // bent over, hands on knees (f: heaving for breath)
+      both([48, 8, 10], [14, 22, 8]); P.lean = 42 + f * 4; P.headPitch = -20 + f * 4; P.face = 'effort'; break;
     case 'stretch': both([176, f ? 20 : 40, f ? 22 : 12], [0, 0, 8]); P.lean = f ? -6 : 0; P.headPitch = -12; break;
     case 'socks': // pulling his socks up
       P.rArm = [70, 0, 4]; P.lArm = [55, 10, 12]; P.lean = 62; P.lLeg = [2, 4, 6]; P.rLeg = [-14, 4, 6]; P.headPitch = 10; break;
@@ -202,6 +202,12 @@ function poseParams(name, f, lk, extra) {
     }
     case 'jog': runPose(P, f, rs, 0.7); break;
     case 'run': runPose(P, f, rs, 1); break;
+    case 'tiredrun': { // out of legs: a heavy, short-striding plod, bent over, arms dangling, head lolling
+      const s = runPose(P, f, rs, 0.72);
+      P.lArm = [-12 * s, 10, 10]; P.rArm = [12 * s, 10, 10];
+      P.lean = rs.lean * 0.5 + 12; P.headPitch = 18 + Math.abs(s) * 6; P.lift = 0; P.roll = 4 * s; P.sway *= 1.6;
+      P.face = 'effort'; break;
+    }
     case 'sprint': runPose(P, f, rs, 1.15); P.face = 'effort'; break;
     case 'callrun': runPose(P, f, rs, 0.85); P.rArm = [172, 10, 16]; P.face = 'shout'; break;   // "here! square it!"
     case 'dribble': { // shorter strides, hunched over the ball, arms out for balance

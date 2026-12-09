@@ -430,6 +430,10 @@ function drawPlayer(g, p, X, Y, G, clock) {
           Math.hypot(b.owner.x - p.x, b.owner.y - p.y) > 60 && ((Math.floor(clock * 0.8) + idx) % 4 === 0)) pose = 'callrun';
       if (st === 'play' && b.owner && b.owner.team !== p.team && p.team.chaser === p && !gk &&
           Math.hypot(p.x - b.owner.x, p.y - b.owner.y) < 24) pose = 'jockey';
+      if (p.tired && !gk) {   // legs gone: plod, or stand bent over getting his breath back
+        if (['run', 'sprint', 'jog', 'walk', 'dribble', 'callrun'].includes(pose)) pose = 'tiredrun';
+        else if (['idle', 'hips', 'look', 'stretch', 'socks', 'warm'].includes(pose)) pose = 'tired';
+      }
       if (gk && p.threat && st === 'play' && b.owner !== p) pose = Math.hypot(b.x - p.x, b.y - p.y) < 26 ? 'starfish' : 'block';
       if (p._trapT > clock) pose = p._chest ? 'chest' : 'trap';
       if (p._complainT > clock) pose = 'complain';
@@ -469,6 +473,8 @@ function drawPlayer(g, p, X, Y, G, clock) {
     if (p.sentOff) pose = spd > 8 ? 'trudge' : 'hips';   // sent off: head down to the bench
     const cad = lk.run.cad;
     if (['run', 'sprint', 'jog', 'dribble', 'callrun'].includes(pose)) f = Math.floor(p.anim / (pose === 'jog' ? cad * 0.8 : cad)) % 8;
+    else if (pose === 'tiredrun') f = Math.floor(p.anim / (cad * 0.7)) % 8;
+    else if (pose === 'tired') f = Math.floor(clock * 2.5 + idx * 0.37) % 2;
     else if (pose === 'walk' || pose === 'trudge') f = Math.floor(p.anim / 2.4) % 8;
     else if (pose === 'handshake') f = Math.floor(clock * 7) % 2;
     else if (pose === 'applaud' || pose === 'wave') f = Math.floor(clock * 5 + idx * 0.37) % 2;
