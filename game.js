@@ -27,9 +27,32 @@ const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 // ` toggles a frame-rate readout: frames per second, the slowest frame in the last second, and the
 // average milliseconds per frame spent in each part of the draw and in the sim
 let showFps = false, fpsN = 0, fpsT = 0, fpsWorst = 0, fpsText = '', profText = '';
+// Smooth motion: the sim runs in fixed 1/60 s steps at 80% speed, so a display frame doesn't line up with a
+// step (at 60 Hz, 12 frames a second would get no step at all and repeat the last picture). Each frame is
+// drawn part-way between the last two steps instead: positions and the clock are blended for the draw only.
+const BLEND = ['x', 'y', 'z', 'anim', 'roll'];
+function movers(G) { return G.teams[0].players.concat(G.teams[1].players, G.offPitch, [G.ball]); }
+function snapshot(G) {
+  for (const o of movers(G)) { const s = o._prev || (o._prev = {}); for (const k of BLEND) if (k in o) s[k] = o[k]; }
+  G._prevClock = G.clock;
+}
+function drawBlended(G, a) {
+  const saved = [];
+  if (G._prevClock !== undefined && a < 1) {
+    for (const o of movers(G)) {
+      const s = o._prev; if (!s) continue;
+      if (Math.abs(o.x - s.x) + Math.abs(o.y - s.y) > 40) continue;   // teleported (a restart): don't smear it
+      const cur = {};
+      for (const k of BLEND) if (k in o) { cur[k] = o[k]; o[k] = s[k] + (o[k] - s[k]) * a; }
+      saved.push([o, cur]);
+    }
+    saved.push([G, { clock: G.clock }]); G.clock = G._prevClock + (G.clock - G._prevClock) * a;
+  }
+  try { R.draw(ctx, G, HUMAN_COLORS); } finally { for (const [o, cur] of saved) Object.assign(o, cur); }
+}
 function render(el) {
   R.prof.on = showFps;
-  R.draw(ctx, S.G, HUMAN_COLORS);
+  if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else R.draw(ctx, S.G, HUMAN_COLORS);
   if (!showFps) return;
   fpsN++; fpsT += el; fpsWorst = Math.max(fpsWorst, el);
   if (fpsT >= 1) {
@@ -566,7 +589,7 @@ function frame(now) {
     acc += el * SPEED;
     const inp = demo ? {} : readInputs();
     const t0 = R.prof.on ? performance.now() : 0;
-    while (acc >= DT) { S.step(inp); acc -= DT; handleEvents(demo); }
+    while (acc >= DT) { snapshot(S.G); S.step(inp); acc -= DT; handleEvents(demo); }
     if (R.prof.on) R.prof.ms.sim = (R.prof.ms.sim || 0) + performance.now() - t0;
     if (S.G.state === 'fulltime' && S.G.stateT > S.FULLTIME_LEN) { if (demo) startDemo(); else if (running) quitToMenu(true); }
   }
