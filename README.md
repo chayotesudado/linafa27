@@ -40,7 +40,7 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 The game runs at 80% of real time (`SPEED` in `game.js`).
 
 ## Teams
-Edit `teams.js`. The format is documented at the top of the file. Each player is `["Name", "GK|DF|MF|FW", rating]`, or an object with individual stats (pace, shooting, passing, tackling, keeping).
+Edit `teams.js`. The format is documented at the top of the file. Each player is `["Name", "GK|DF|MF|FW", rating]`, or an object that also sets any of the individual stats (pace, shooting, passing, dribbling, tackling, heading, strength, stamina, decisions, keeping). Stats you don't set are generated from the rating, the position, an archetype picked for each player and the team's style.
 
 ## Styles of play
 Each team has a `style` in `teams.js`, and the AI plays it for both CPU teams and the human team's off-ball players:

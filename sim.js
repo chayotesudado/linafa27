@@ -33,12 +33,99 @@ const FORMATIONS = {
   '5-3-2': [[.5,.04],[.08,.26],[.28,.2],[.5,.18],[.72,.2],[.92,.26],[.3,.42],[.5,.4],[.7,.42],[.4,.62],[.6,.62]],
 };
 
+// ---------- player stats ----------
+// Every player has these, 10-99. The rating (1-99) sets the level; the position, an archetype picked for the
+// player, the team's style and a little per-player variation shape it. Anything given in teams.js wins.
+//   pace       top speed; half of beating a man
+//   shooting   shot (and lob, cross) accuracy and power; who takes penalties
+//   passing    pass accuracy; controlling a fast ball
+//   dribbling  keeping the ball against a tackle, skill moves; how often the CPU takes a man on
+//   tackling   winning the ball, how readily the CPU slides in
+//   heading    winning the ball in the air (reach and spring), header power and aim
+//   strength   shoulder to shoulder: holding the ball, winning it, aerial duels, not being shoved aside
+//   stamina    sprint legs (drain and recovery); how much a player slows, and pressing fades, as a half goes on
+//   decisions  the CPU brain: pass choice, spotting offside, shot selection, how quickly he re-reads the game
+//   keeping    goalkeepers only
+const STAT_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'tackling', 'heading', 'strength', 'stamina', 'decisions', 'keeping'];
 const POS_MOD = {
-  GK: { pace: -15, shooting: -40, passing: -15, tackling: -40, keeping: 0 },
-  DF: { pace: -4, shooting: -20, passing: -8, tackling: 6, keeping: -70 },
-  MF: { pace: 0, shooting: -6, passing: 6, tackling: -6, keeping: -70 },
-  FW: { pace: 5, shooting: 6, passing: -4, tackling: -25, keeping: -70 },
+  GK: { pace: -15, shooting: -40, passing: -15, dribbling: -35, tackling: -40, heading: -30, strength: 0, stamina: -10, decisions: 0, keeping: 0 },
+  DF: { pace: -4, shooting: -20, passing: -8, dribbling: -12, tackling: 6, heading: 6, strength: 6, stamina: 0, decisions: 0, keeping: -70 },
+  MF: { pace: 0, shooting: -6, passing: 6, dribbling: 2, tackling: -6, heading: -8, strength: -4, stamina: 4, decisions: 4, keeping: -70 },
+  FW: { pace: 5, shooting: 6, passing: -4, dribbling: 4, tackling: -25, heading: 0, strength: 0, stamina: -4, decisions: -2, keeping: -70 },
 };
+// What kind of player: strengths paid for with weaknesses, roughly level overall. Picked per player from his name
+// (so a squad stays the same every match), more often the kinds his team's style wants (SQUAD below).
+const ARCHETYPES = {
+  GK: {
+    'shot-stopper': { keeping: 4, passing: -6, pace: -2 },
+    'sweeper keeper': { passing: 8, pace: 6, decisions: 4, keeping: -4 },
+    'commanding': { strength: 8, heading: 8, keeping: 1, pace: -6 },
+  },
+  DF: {
+    'stopper': { tackling: 6, strength: 10, heading: 10, pace: -8, passing: -8, dribbling: -8, decisions: -2 },
+    'ball-player': { passing: 10, decisions: 6, dribbling: 4, strength: -6, heading: -6, tackling: -4 },
+    'full-back': { pace: 8, stamina: 8, dribbling: 2, heading: -10, strength: -6, tackling: -2 },
+    'reader': { decisions: 10, tackling: 4, pace: -6, strength: -4, stamina: -2 },
+  },
+  MF: {
+    'playmaker': { passing: 10, decisions: 8, dribbling: 2, tackling: -8, strength: -6, stamina: -4 },
+    'box-to-box': { stamina: 12, tackling: 4, strength: 2, passing: -4, shooting: -4, dribbling: -4, decisions: -2 },
+    'anchor': { tackling: 10, strength: 8, heading: 4, decisions: 2, dribbling: -8, shooting: -8, pace: -4 },
+    'winger': { pace: 8, dribbling: 8, tackling: -8, strength: -6, heading: -6 },
+    'goal threat': { shooting: 8, stamina: 4, heading: 2, passing: -4, tackling: -6, decisions: -2 },
+  },
+  FW: {
+    'poacher': { shooting: 8, decisions: 2, heading: 2, pace: -4, passing: -4, stamina: -4 },
+    'speedster': { pace: 10, dribbling: 4, shooting: -6, strength: -6, heading: -4 },
+    'target man': { heading: 12, strength: 12, shooting: 2, pace: -10, dribbling: -8, stamina: -4 },
+    'false nine': { passing: 10, decisions: 6, dribbling: 2, shooting: -4, strength: -6, heading: -6 },
+    'dribbler': { dribbling: 10, pace: 4, passing: 2, heading: -8, strength: -6, decisions: -2 },
+  },
+};
+// Each style's squad: a nudge to everyone's stats (roughly level overall), how much more often each kind of
+// player turns up (weight 1 otherwise; wide defenders and midfielders lean to full-backs and wingers), and the
+// players the style can't do without (core: one of each, in the most central slot, or the widest for wide kinds).
+const SQUAD = {
+  balanced: { bias: {}, pick: {} },
+  positional: { bias: { passing: 5, decisions: 5, dribbling: 2, strength: -4, heading: -4, tackling: -2 },
+    pick: { 'false nine': 3, 'playmaker': 3, 'ball-player': 3, 'sweeper keeper': 3, 'winger': 1.5 },
+    core: [['MF', 'playmaker'], ['DF', 'ball-player']] },
+  gegenpress: { bias: { stamina: 8, pace: 3, tackling: 2, passing: -3, decisions: -2, heading: -3, keeping: -1 },
+    pick: { 'box-to-box': 3, 'speedster': 2, 'full-back': 2, 'goal threat': 2, 'sweeper keeper': 2 },
+    core: [['MF', 'box-to-box']] },
+  lowblock: { bias: { tackling: 4, strength: 4, heading: 3, stamina: 2, passing: -4, dribbling: -4, decisions: -1 },
+    pick: { 'stopper': 3, 'anchor': 3, 'speedster': 3, 'reader': 2, 'shot-stopper': 2 },
+    core: [['DF', 'stopper'], ['FW', 'speedster']] },
+  direct: { bias: { heading: 6, strength: 6, shooting: 2, passing: -5, dribbling: -5, decisions: -2, pace: -1 },
+    pick: { 'target man': 4, 'stopper': 3, 'box-to-box': 2, 'anchor': 2, 'commanding': 3 },
+    core: [['FW', 'target man'], ['DF', 'stopper']] },
+  manmark: { bias: { stamina: 6, tackling: 5, pace: 2, passing: -3, decisions: -3, dribbling: -2, heading: -2 },
+    pick: { 'anchor': 2, 'box-to-box': 2, 'stopper': 2, 'full-back': 2, 'poacher': 2 },
+    core: [['MF', 'anchor']] },
+  flair: { bias: { dribbling: 7, pace: 2, passing: 2, strength: -4, tackling: -4, heading: -4, stamina: -1 },
+    pick: { 'dribbler': 3, 'winger': 3, 'playmaker': 2, 'ball-player': 2, 'false nine': 1.5 },
+    core: [['FW', 'dribbler'], ['MF', 'winger']] },
+};
+// deterministic 0..1 from a player's name and a salt
+const prand = (name, salt) => { let h = hash(name + '|' + salt); h = Math.imul(h ^ (h >>> 15), 2246822507); h ^= h >>> 13; return (h >>> 0) / 4294967296; };
+// slot: his formation spot [fx, fy] (wide or central), style: the team's style key, force: an archetype he must be
+const WIDE_KINDS = ['full-back', 'winger'];
+function buildStats(r, slot, style, force) {
+  const pos = POS_MOD[r.pos] ? r.pos : 'MF', sq = SQUAD[style] || SQUAD.balanced;
+  const wide = slot && Math.abs(slot[0] - 0.5) > 0.3;
+  const kinds = Object.keys(ARCHETYPES[pos]);
+  const weight = k => (sq.pick[k] || 1) * (WIDE_KINDS.includes(k) ? (wide ? 3 : 0.3) : 1);
+  let roll = prand(r.name, 'kind') * kinds.reduce((a, k) => a + weight(k), 0), arch = kinds[kinds.length - 1];
+  for (const k of kinds) { roll -= weight(k); if (roll < 0) { arch = k; break; } }
+  if (force && ARCHETYPES[pos][force]) arch = force;
+  const st = {};
+  for (const k of STAT_KEYS) {
+    const spread = k === 'keeping' ? 3 : 5;   // this player's own quirks
+    const v = r.rating + POS_MOD[pos][k] + (ARCHETYPES[pos][arch][k] || 0) + (sq.bias[k] || 0) + Math.round((prand(r.name, k) * 2 - 1) * spread);
+    st[k] = clamp(r.over[k] != null ? r.over[k] : v, 10, 99);
+  }
+  return { st, arch };
+}
 const SKINS = ['#f1c9a5', '#e0ac85', '#c68a5e', '#9b6440', '#6e4428', '#f5d6bc'];
 const HAIRS = ['#2b1d12', '#4a2f1a', '#111111', '#7a4a22', '#d9b25a', '#8c2f12', '#3a3a3a'];
 
@@ -76,6 +163,7 @@ const DIFFICULTY = {
 // teams.js picks one per team with `style: "positional"` etc. Local pitch coordinates: fy 0 = own goal line, 1 = theirs.
 const STYLE_BASE = {
   label: 'BALANCED',
+  blurb: 'A bit of everything: passes when it can, presses in its own half, no frills.',
   // shape
   line: 0,          // back-line height out of possession: <0 sits deep, >0 squeezes up
   block: 0.64,      // vertical gap between the lines of the defensive block (small = compact; scaled up 1.5x in defendZone)
@@ -136,14 +224,14 @@ const STYLES = {
   balanced: {},
   // Pep: a grid of zones, short and safe, wingers on the touchline, swarm after losing it, high line.
   positional: {
-    label: 'POSITIONAL', restD: 1, line: 0.035, block: 0.56, compact: 0.78, width: 1.75, ballPull: 0.08, depth: 0.03, spacing: 50, supR: 60,
+    label: 'POSITIONAL', blurb: 'Short passes, wingers on the touchline, swarms the ball after losing it, high line. Weak to balls over the top.', restD: 1, line: 0.035, block: 0.56, compact: 0.78, width: 1.75, ballPull: 0.08, depth: 0.03, spacing: 50, supR: 60,
     pressZone: 0.62, press2Zone: 0.5, cpress: 3, cpressT: 5, tempo: 1.8, prog: 0.34, finalProg: 0.6, boxPass: 26, safe: 1.3, range: 210, through: 16,
     skill: 0.04, shootDist: 150, shootEager: 1, crossBias: 0.04, oneTwo: 1.35, possClock: 8,
     sig: 'chain', hot: { tempo: 2.8, through: 20, prog: 0.45 }, hotText: 'TIKI-TAKA!',
   },
   // Klopp/Rangnick: losing the ball is the trigger. Narrow, high, vertical, shoot fast. Tires as the half goes on.
   gegenpress: {
-    label: 'GEGENPRESS', restD: 0.7, line: 0.06, block: 0.5, compact: 0.62, shift: 0.42, width: 1.05, ballPull: 0.25, depth: 0.04,
+    label: 'GEGENPRESS', blurb: 'Charges the ball the moment it is lost, then straight forward. Tires as each half goes on.', restD: 0.7, line: 0.06, block: 0.5, compact: 0.62, shift: 0.42, width: 1.05, ballPull: 0.25, depth: 0.04,
     pressZone: 1, press2Zone: 0.85, pressers: 2, pressSpeed: 1.03, cpress: 4, cpressT: 4, stamina: 0.4, tackle: 1.15,
     tempo: 1.6, prog: 1.0, safe: 0.75, backPen: 0.6, through: 14, dribble: 0.15, shootDist: 165, shootEager: 1.1,
     counter: 4, counterZone: 1, possClock: 6,
@@ -151,28 +239,28 @@ const STYLES = {
   },
   // Mourinho/Simeone: two deep compact lines, press only in the danger zone, two forwards kept up, then go long and sprint.
   lowblock: {
-    label: 'LOW BLOCK', restD: 0.5, line: -0.12, block: 0.42, compact: 0.6, shift: 0.22, fwdHigh: 2, width: 1.2, depth: -0.03,
+    label: 'LOW BLOCK', blurb: 'Two deep, narrow lines and two forwards kept up. Wins it, goes long and sprints. Gives away possession.', restD: 0.5, line: -0.12, block: 0.42, compact: 0.6, shift: 0.22, fwdHigh: 2, width: 1.2, depth: -0.03,
     pressZone: 0.34, press2Zone: 0.3, contain: 0.5, tackle: 1.1, tempo: 1.2, prog: 0.8, safe: 0.9, through: 14, range: 300,
     shootDist: 160, counter: 4, counterZone: 0.45, counterLong: 45, counterBoost: 1.18, possClock: 8,
     sig: 'counter', sigN: 2, hot: { counterBoost: 1.25, pressZone: 0.4 }, hotText: 'ON THE BREAK!', hotDur: 20,
   },
   // Pulis/Dyche: launch it at the big man, crowd the second ball, cross it, shoot from anywhere, attack set pieces.
   direct: {
-    label: 'DIRECT', line: -0.03, block: 0.6, compact: 0.8, width: 1.35, pressZone: 0.72, press2Zone: 0.55, tackle: 1.5,
+    label: 'DIRECT', blurb: 'Long balls to the big man, crowds the knock-down, crosses it, shoots from anywhere. Dangerous at set pieces.', line: -0.03, block: 0.6, compact: 0.8, width: 1.35, pressZone: 0.72, press2Zone: 0.55, tackle: 1.5,
     tempo: 1.4, prog: 0.9, safe: 0.7, longBias: 34, range: 330, through: 10, shootDist: 215, shootEager: 1.5, crossBias: 0.5,
     shotPow: 1.15, shotErr: 1.6, headPow: 1.35, headErr: 1.4, boxCrash: 1, secondBall: 2, possClock: 6,
     sig: 'header', sigN: 6, hot: { longBias: 50, secondBall: 3, crossBias: 0.8 }, hotText: 'ROUTE ONE!', hotDur: 12,
   },
   // Gasperini/Bielsa: man-to-man all over the pitch, defenders join in, fast and full of tackles.
   manmark: {
-    label: 'MAN-MARKING', restD: 0.15, line: 0.04, block: 0.6, compact: 0.85, width: 1.4, depth: 0.05, overlap: 0.14, manMark: 1,
+    label: 'MAN-MARKING', blurb: 'Everyone follows his man all over the pitch, lots of tackles. Beat one man and it falls apart.', restD: 0.15, line: 0.04, block: 0.6, compact: 0.85, width: 1.4, depth: 0.05, overlap: 0.14, manMark: 1,
     pressZone: 1, press2Zone: 0.6, pressSpeed: 1.05, cpress: 2, cpressT: 3, tackle: 1.6,
     tempo: 1.8, prog: 0.8, safe: 0.9, through: 12, dribble: 0.2, skill: 0.1, shootDist: 170, shootEager: 1.2, possClock: 7,
     sig: 'press', sigN: 3, hot: { overlap: 0.24, tempo: 2.3, pressSpeed: 1.12 }, hotText: 'FULL THROTTLE!',
   },
   // Diniz/street football: everyone near the ball, dribbles, flicks, then a sudden switch to the one man left wide.
   flair: {
-    label: 'FLAIR', restD: 0.15, line: 0.02, block: 0.6, compact: 0.72, shift: 0.6, width: 0.9, ballPull: 0.5, gather: 0.3, farOutlet: 1,
+    label: 'FLAIR', blurb: 'Crowds the ball, dribbles and tricks, then a sudden switch. The far side is left empty.', restD: 0.15, line: 0.02, block: 0.6, compact: 0.72, shift: 0.6, width: 0.9, ballPull: 0.5, gather: 0.3, farOutlet: 1,
     spacing: 24, supR: 46, pressZone: 0.65, press2Zone: 0.5, cpress: 2, cpressT: 2,
     tempo: 1.1, prog: 0.5, safe: 1.1, switchBias: 28, through: 8, dribble: 0.45, skill: 0.5, skillWin: 0.18, skillLoss: 1.8,
     shootDist: 165, crossBias: 0.06, possClock: 9,
@@ -187,13 +275,29 @@ function styleOf(name) {
   return { S: s, SH: Object.assign({}, s, s.hot) };
 }
 const styleLabel = def => styleOf(def.style).S.label;
+// a team as the menu shows it: formation, style and the generated squad
+function teamSheet(def) {
+  const t = makeTeam(def, -1);
+  return { name: t.name, short: t.short, formation: t.formation, label: t.S.label, blurb: t.S.blurb, kit: t.kit, gkKit: t.gkKit,
+    rating: teamRating(def),
+    players: t.players.map(p => ({ name: p.name, num: p.num, role: p.role, arch: p.arch, rating: p.rating, st: p.st, slot: t.form[p.idx] })) };
+}
 const sty = t => (t.hotT > G.clock ? t.SH : t.S);
 const countering = t => t.counterT > G.clock;
 const highFw = p => { const n = sty(p.team).fwdHigh; return n > 0 && p.role === 'FW' && p.idx >= 11 - n; };
 const TIRED_PACE = 0.72;   // legs gone (sprint energy ran out): this slow until they have partly recovered
-const pace = p => p.speed * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1);
-// pressing tires a stamina team out as each half goes on
-const fatigue = t => 1 - sty(t).stamina * clamp(G.time / G.halfLen, 0, 1);
+const halfGone = () => clamp(G.time / G.halfLen, 0, 1);
+// as each half wears on everyone slows a touch, the less stamina the more (about 7% by the end at 50, 2% at 85)
+const legs = p => 1 - (1 - p.st.stamina / 100) * 0.14 * halfGone();
+const pace = p => p.speed * legs(p) * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1);
+// pressing tires a stamina team out as each half goes on; a player with more stamina keeps it up longer
+const fatigue = (t, p) => 1 - sty(t).stamina * halfGone() * (p ? clamp(1.6 - p.st.stamina / 100 * 1.2, 0.4, 1.5) : 1);
+// how hard he is to take the ball off: mostly close control, some pace
+const dribScore = p => p.st.pace * 0.35 + p.st.dribbling * 0.65;
+// shoulder to shoulder: about 0.75-1.35 between the weakest and strongest
+const strengthEdge = (a, b) => (60 + a.st.strength * 0.4) / (60 + b.st.strength * 0.4);
+// the CPU brain: 1 at decisions 50, toward 0 for the best, up to ~1.6 for the worst
+const muddle = p => clamp((100 - p.st.decisions) / 50, 0.05, 1.8);
 const ST = (t, k, v) => { t.stats[k] = (t.stats[k] || 0) + (v === undefined ? 1 : v); };
 function sigEvent(t, kind) {
   const s = t.S;
@@ -210,11 +314,8 @@ const emit = (type, data) => G.events.push({ type, data });
 function parsePlayer(raw, i) {
   const o = Array.isArray(raw) ? { name: raw[0], pos: raw[1], rating: raw[2] } : Object.assign({}, raw);
   const pos = String(o.pos || 'MF').toUpperCase();
-  const r = o.rating != null ? o.rating : 70;
-  const m = POS_MOD[pos] || POS_MOD.MF;
-  const st = {};
-  for (const k of ['pace', 'shooting', 'passing', 'tackling', 'keeping']) st[k] = clamp(o[k] != null ? o[k] : r + m[k], 10, 99);
-  return { name: o.name || 'Player ' + (i + 1), pos, num: o.number, rating: r, st };
+  const over = {}; for (const k of STAT_KEYS) if (o[k] != null) over[k] = o[k];
+  return { name: o.name || 'Player ' + (i + 1), pos, num: o.number, rating: o.rating != null ? o.rating : 70, over };
 }
 
 function rolesFor(f) {
@@ -242,12 +343,20 @@ function makeTeam(def, dir) {
     style: def.style, ...styleOf(def.style), hotT: 0, hotCD: 0, counterT: 0, lostT: -99, progT: 0, progFy: 0, chain: 0, sigC: 0,
     labelT: -99, stats: {},
   };
+  const rs = []; for (let i = 0; i < 11; i++) rs.push(roster[i] || parsePlayer(['Trialist ' + (i + 1), roles[i], 55], i));
+  // the style's core players: the most central (or, for wide kinds, the widest) slot of that position
+  const force = [];
+  for (const [pos, kind] of (SQUAD[t.S.key] || {}).core || []) {
+    const c = rs.map((r, i) => i).filter(i => rs[i].pos === pos && !force[i])
+      .sort((a, b) => (Math.abs(t.form[a][0] - 0.5) - Math.abs(t.form[b][0] - 0.5)) * (WIDE_KINDS.includes(kind) ? -1 : 1))[0];
+    if (c !== undefined) force[c] = kind;
+  }
   for (let i = 0; i < 11; i++) {
-    const r = roster[i] || parsePlayer(['Trialist ' + (i + 1), roles[i], 55], i);
-    const h = hash(r.name);
+    const r = rs[i];
+    const h = hash(r.name), { st, arch } = buildStats(r, t.form[i], t.S.key, force[i]);
     t.players.push({
-      team: t, idx: i, role: roles[i], name: r.name, num: r.num || i + 1, st: r.st,
-      speed: (55 + r.st.pace * 0.28) * PACE,
+      team: t, idx: i, role: roles[i], name: r.name, num: r.num || i + 1, st, arch, rating: r.rating,
+      speed: (55 + st.pace * 0.28) * PACE,
       x: W / 2, y: L / 2, vx: 0, vy: 0, fx: 0, fy: dir,
       state: 'ok', stateT: 0, stun: 0, headCD: 0, think: 0, anim: 0, jump: 0, kickAnim: 0,
       holdT: 0, missCD: 0, reactT: 0, threat: false, slideWon: false, boostT: 0, boost: 1, energy: 1, tired: false, sprintT: -1,
@@ -475,10 +584,13 @@ function defendSpot(p) {
 function shapeSpot(p) {
   const t = p.team, att = possTeam() === t && G.ball.owner !== null ? true : possTeam() === t;
   const sk = shapeSkill(t, att ? 'support' : 'shape');
-  if (!p._spot || G.clock >= p._spotT || p._spotAtt !== att) {
+  // the ball changing hands: good decision-makers react almost at once, poor ones a beat late
+  if (att !== p._attSeen) { p._attSeen = att; p._attAt = G.clock; }
+  const switched = p._spotAtt !== att && G.clock - p._attAt >= 0.25 * muddle(p);
+  if (!p._spot || G.clock >= p._spotT || switched) {
     p._spot = att ? attackSpot(p) : defendSpot(p);
     p._spotAtt = att;
-    p._spotT = G.clock + SHAPE_EVAL * (sk < 0.5 ? 1.5 : 1) + (p.idx % 4) * 0.05;
+    p._spotT = G.clock + SHAPE_EVAL * (sk < 0.5 ? 1.5 : 1) * (0.75 + 0.55 * muddle(p)) + (p.idx % 4) * 0.05;
   }
   return p._spot;
 }
@@ -562,7 +674,7 @@ function bestPass(p, forced) {
   const offL = secondLast(t), ballD = p.y * t.dir;
   for (const m of t.players) {
     if (m === p || m.role === 'GK' || m.state !== 'ok') continue;
-    if (inOffsidePos(m, offL, ballD) && Math.random() < 0.97) continue;   // nearly always spots a team-mate offside
+    if (inOffsidePos(m, offL, ballD) && Math.random() < 1 - 0.06 * muddle(p)) continue;   // nearly always spots a team-mate offside
     const d = dist(p, m);
     if (d < ps(24) || d > s.range + ps(ctr ? 60 : 0)) continue;
     const prog = (m.y - p.y) * t.dir / PS;   // scored in PS = 1 units, against the body-sized open/lane terms
@@ -579,6 +691,7 @@ function bestPass(p, forced) {
     if (s.crossBias > 0.3 && Math.abs(m.x - W / 2) > W * 0.28 && Math.abs(gy - m.y) < ps(135 + s.crossBias * 240)) score += s.crossBias * 30;   // find the wide man to cross
     if (m._run && (m.y - line) * t.dir > -4) score += 8;
     if (Math.abs(m.x - W / 2) < ps(70) && Math.abs(gy - m.y) < ps(115) && Math.abs(gy - m.y) < Math.abs(gy - p.y) + ps(30)) score += s.boxPass;   // in behind the last man: hard to find, deadly when it lands
+    score += rand(-22, 22) * muddle(p);   // a poor decision-maker misjudges which ball is on
     if (!best || score > best.score) best = { mate: m, score, blocked, d };
   }
   return best;
@@ -614,7 +727,7 @@ function cpuCross(p) {
 // step-over, flick or nutmeg on the man in the way: he's left standing, or the ball squirts loose
 function trySkill(p, o) {
   const t = p.team, s = sty(t), b = G.ball;
-  const pc = clamp(0.38 + s.skillWin + (p.st.pace + p.st.passing) / 400 - o.st.tackling / 260, 0.15, 0.85);
+  const pc = clamp(0.38 + s.skillWin + (p.st.pace * 0.5 + p.st.dribbling * 1.5) / 400 - o.st.tackling / 260, 0.15, 0.85);
   ST(t, 'skills');
   if (Math.random() < pc) {
     o.stun = 0.75; p.boostT = 0.7; p.boost = 1.3;
@@ -811,7 +924,7 @@ function humanControl(h, p, dt) {
   h.tackleCD = Math.max(0, h.tackleCD - dt);
   // sprint while the legs last; once empty, jog until they've partly recovered
   const sprinting = i.held.sprint && mag > 0.3 && !p.tired && !isTaker;
-  if (sprinting) { p.energy = Math.max(0, p.energy - SPRINT_DRAIN * dt); p.sprintT = G.clock; if (p.energy <= 0) p.tired = true; }   // (recovery: updatePlayer)
+  if (sprinting) { p.energy = Math.max(0, p.energy - SPRINT_DRAIN * (1.5 - p.st.stamina / 100) * dt); p.sprintT = G.clock; if (p.energy <= 0) p.tired = true; }   // (recovery: updatePlayer)
   const o = b.owner;
   const contain = i.held.pass && o && o.team !== p.team && o.role !== 'GK' && G.state === 'play' && p.stun <= 0;
   if (contain) {   // jockey: stay goal-side of the carrier, close enough to nick it
@@ -965,8 +1078,8 @@ function standTackle(h, p) {
     o.state = 'down'; o.stateT = 0.8; b.owner = null; b.vx = o.vx * 0.4; b.vy = o.vy * 0.4; b.stealCD = 0.7;
     emit('foul'); foulCommitted(p, o, { behind: true, hadBall: true }); return;
   }
-  const drib = (o.st.pace + o.st.passing) / 2;
-  if (Math.random() < clamp((0.5 + (p.st.tackling - drib) / 120) * Math.sqrt(G.diff.humanSteal), 0.2, 0.9)) {
+  const drib = dribScore(o);
+  if (Math.random() < clamp((0.5 + (p.st.tackling - drib) / 120) * strengthEdge(p, o) * Math.sqrt(G.diff.humanSteal), 0.2, 0.9)) {
     if (G.offside && G.offside.team !== p.team) G.offside = null;
     b.owner = p; b.lastTouch = p; b.stealCD = 0.7; b.target = null; o.stun = 0.4;
     emit('tackle');
@@ -1109,7 +1222,7 @@ function ai(p, dt) {
       if (!t.engaged) {   // not in our pressing zone: jockey goal-side and show him wide, no lunging
         moveTo(p, o.x + o.vx * 0.3 + ux * 26, o.y + o.vy * 0.3 + uy * 26, s.contain); return;
       }
-      moveTo(p, o.x + o.vx * 0.2 + ux * 3, o.y + o.vy * 0.2 + uy * 3, (vsHuman(t) ? G.diff.cpuPress : 1) * s.pressSpeed * fatigue(t));
+      moveTo(p, o.x + o.vx * 0.2 + ux * 3, o.y + o.vy * 0.2 + uy * 3, (vsHuman(t) ? G.diff.cpuPress : 1) * s.pressSpeed * fatigue(t, p));
       const d = dist(p, b);
       if (o.role !== 'GK' && d > 6 && d < 13 && (p.fx * (b.x - p.x) + p.fy * (b.y - p.y)) / d > 0.85 &&
           Math.random() < dt * 0.8 * p.st.tackling / 100 * s.tackle * (vsHuman(t) ? G.diff.cpuSlide : 1) * (inOwnBox(t, p.x, p.y) ? 0.35 : 1)) startSlide(p);
@@ -1124,12 +1237,12 @@ function ai(p, dt) {
   const pi = t.press.indexOf(p);
   if (pi === 0) {   // second man: double up when swarming, otherwise cover goal-side
     const [ux, uy] = norm(W / 2 - b.x, ownGoalY(t) - b.y), r = t.press.length > 1 ? 12 : 28;
-    moveTo(p, b.x + ux * r, b.y + uy * r, 0.9 * s.pressSpeed * fatigue(t)); return;
+    moveTo(p, b.x + ux * r, b.y + uy * r, 0.9 * s.pressSpeed * fatigue(t, p)); return;
   }
   if (pi > 0 && b.owner) {   // the rest cut off the carrier's nearest outlets
     const outs = b.owner.team.players.filter(o => o !== b.owner && o.role !== 'GK').sort((a, c) => dist(a, b) - dist(c, b));
     const o = outs[(pi - 1) % Math.max(1, outs.length)];
-    if (o) { moveTo(p, b.x + (o.x - b.x) * 0.55, b.y + (o.y - b.y) * 0.55, 0.95 * s.pressSpeed * fatigue(t)); return; }
+    if (o) { moveTo(p, b.x + (o.x - b.x) * 0.55, b.y + (o.y - b.y) * 0.55, 0.95 * s.pressSpeed * fatigue(t, p)); return; }
   }
   if (t.crowd.includes(p) && t.landing) {
     const k = t.crowd.indexOf(p), a = k * 2.4 + 0.8;
@@ -1159,13 +1272,14 @@ function cpuCarry(p, dt) {
   if (p.think <= 0) {
     // tempo: how soon the ball is released. Patience shows in the choice of pass, never in standing still.
     const tf = s.tempo * (ctr ? 1.3 : 1);
-    p.think = rand(0.25, 0.4) / Math.sqrt(tf);
+    p.think = rand(0.25, 0.4) / Math.sqrt(tf) * (0.8 + 0.25 * muddle(p));   // a slower read of the options
     const roll = q => Math.random() < 1 - Math.pow(1 - Math.min(0.95, q), 1 / Math.sqrt(tf));   // same odds per second whatever the tempo
     // crosses (before the speculative shot from out wide): cross-happy styles whip it in early, from deeper and less wide
     if (dG > ps(100) && Math.abs(p.x - gx) > W * (0.3 - s.crossBias * 0.12) && Math.abs(gy - p.y) < ps(135 + s.crossBias * 240) && roll(s.crossBias)) { cpuCross(p); return; }
     const shootD = s.shootDist + ps(ctr ? 20 : 0), dg = dG / PS;
     if (dG < shootD && Math.abs(p.x - gx) < dG * 0.9 + 10) {
-      const pr = (dg < 80 ? 0.78 : dg < 115 ? 0.48 : dg < 150 ? 0.16 : 0.07) * (dg < 80 ? 1 : s.shootEager);
+      // from further out, a poor decision-maker shoots when he shouldn't, a good one keeps it
+      const pr = (dg < 80 ? 0.78 : dg < 115 ? 0.48 : dg < 150 ? 0.16 : 0.07) * (dg < 80 ? 1 : s.shootEager * (1 + 0.4 * (muddle(p) - 0.45)));
       if (roll(pr)) { cpuShoot(p); return; }
     }
     // possession clock: too long without going forward, so force something risky
@@ -1175,10 +1289,11 @@ function cpuCarry(p, dt) {
       const c = bestPass(p, true);
       if (c) { passTo(p, c.mate, c.blocked || c.d > ps(140)); return; }
     }
-    if (blocker && bd < 17 && roll(s.skill)) { trySkill(p, blocker); return; }
+    const flair = clamp(p.st.dribbling / 75, 0.5, 1.4);   // the good dribblers try it more
+    if (blocker && bd < 17 && roll(s.skill * flair)) { trySkill(p, blocker); return; }
     const pressed = nearOpp < 22;
     if (pressed || Math.random() < 0.1 * tf) {   // move it on when pressed, or when a really good option is on
-      if (!(pressed && nearOpp > 9 && Math.random() < s.dribble)) {   // ...unless he fancies taking his man on
+      if (!(pressed && nearOpp > 9 && Math.random() < s.dribble * flair)) {   // ...unless he fancies taking his man on
         const c = bestPass(p);
         if (c && (c.score > (nearOpp < 18 ? 0 : 20) || (nearOpp < 14 && c.score > -40))) { passTo(p, c.mate, c.blocked); return; }
       }
@@ -1311,11 +1426,11 @@ function slideContact(p) {
 function steals(dt) {
   const b = G.ball; b.stealCD -= dt;
   if (!b.owner || b.stealCD > 0 || b.owner.role === 'GK') return;
-  const o = b.owner, drib = (o.st.pace + o.st.passing) / 2;
+  const o = b.owner, drib = dribScore(o);
   for (const q of o.team.opp.players) {
     if (q.state !== 'ok' || q.stun > 0 || dist(q, b) > 7) continue;
     const m = (o.team.human ? G.diff.stealVsHuman : 1) * (q.team.human ? G.diff.humanSteal : 1) * sty(q.team).tackle;
-    if (Math.random() < dt * 1.5 * (q.st.tackling / 70) * (70 / drib) * m) {
+    if (Math.random() < dt * 1.5 * (q.st.tackling / 70) * (70 / drib) * strengthEdge(q, o) * m) {
       const [mx, my] = Math.hypot(o.vx, o.vy) > 10 ? norm(o.vx, o.vy) : [o.fx, o.fy];
       if (((o.x - q.x) * mx + (o.y - q.y) * my) / (dist(o, q) || 1) > 0.5 && Math.random() < 0.55 * sty(q.team).tackle) {
         o.state = 'down'; o.stateT = 0.8; b.owner = null; b.vx = o.vx * 0.4; b.vy = o.vy * 0.4; b.stealCD = 0.7;   // through the back of him
@@ -1338,7 +1453,14 @@ function contact() {
     if (G.offside && G.offside.set.has(p) && b.target && b.target !== p && !(t.human && t.human.player === p)) continue;
     const d = dist(p, b);
     if (b.z < 8 && d < (p.state === 'slide' ? slideReach(p) : 6)) { if (d < bd) { bd = d; best = p; mode = 'foot'; } }
-    else if (b.z >= 7 && b.z < (p.jump > 0 ? 30 : 22) && d < 7 && p.headCD <= 0) { if (d < bd) { bd = d; best = p; mode = 'head'; } }
+    else if (b.z >= 7 && p.headCD <= 0) {
+      // in the air: good headers reach a little further and higher, and good headers and strong men win the duel
+      const hd = p.st.heading, air = hd * 0.7 + p.st.strength * 0.3;
+      if (b.z < (p.jump > 0 ? 30 : 22) + (hd - 70) * 0.06 && d < 5.5 + hd * 0.022) {
+        const sc = d - (air - 70) * 0.04;
+        if (sc < bd) { bd = sc; best = p; mode = 'head'; }
+      }
+    }
   }
   if (!best) return;
   if (offsideTouch(best)) return;
@@ -1363,9 +1485,10 @@ function contact() {
       const m = best._headK === 'pass' ? aimMate(best, dx, dy, 0.5, 20, ps(200), (q, d, dot) => dot * 100 - d / PS * 0.3) : null;
       if (m) { [dx, dy] = norm(m.x - best.x, m.y - best.y); hSpd = clamp(dist(m, best) / PS * 1.1 + 50, 90, 190) * PACE; }
       else if (best._headK === 'pass') hSpd = 130 * PACE;
-    } else { [dx, dy] = aiHeaderDir(best); [dx, dy] = rot(dx, dy, (sty(best.team).headErr - 1) * 0.3 * rand(-1, 1)); }
+      else [dx, dy] = rot(dx, dy, (1 - best.st.heading / 100) * 0.12 * rand(-1, 1));
+    } else { [dx, dy] = aiHeaderDir(best); [dx, dy] = rot(dx, dy, ((sty(best.team).headErr - 1) * 0.3 + (1 - best.st.heading / 100) * 0.25) * rand(-1, 1)); }
     const hs = sty(best.team), atGoal = Math.hypot(W / 2 - best.x, oppGoalY(best.team) - best.y) < ps(140);
-    kick(best, dx, dy, hSpd * hs.headPow, rand(25, 50));
+    kick(best, dx, dy, hSpd * hs.headPow * (0.83 + best.st.heading * 0.0025), rand(25, 50));
     best._headK = null;
     best.headCD = 0.6; best.jump = 0.25; emit('header');
     ST(best.team, 'headers');
@@ -1411,9 +1534,11 @@ function separate() {
     const a = all[i], c = all[j];
     const dx = c.x - a.x, dy = c.y - a.y, d2 = dx * dx + dy * dy;
     if (d2 >= 20 || d2 < 1e-4) continue;
-    const d = Math.sqrt(d2), push = (4.5 - d) / 2, nx = dx / d, ny = dy / d;
-    if (a !== taker) { a.x -= nx * push; a.y -= ny * push; }
-    if (c !== taker) { c.x += nx * push; c.y += ny * push; }
+    // the stronger man holds his ground and the weaker one gives way
+    const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, wa = 60 + a.st.strength * 0.4, wc = 60 + c.st.strength * 0.4;
+    const pa = (4.5 - d) * wc / (wa + wc), pc = (4.5 - d) * wa / (wa + wc);
+    if (a !== taker) { a.x -= nx * pa; a.y -= ny * pa; }
+    if (c !== taker) { c.x += nx * pc; c.y += ny * pc; }
   }
 }
 
@@ -1439,7 +1564,7 @@ function updatePlayer(p, dt) {
   p.y = clamp(p.y + p.vy * dt, -15, L + 15);
   p.anim += Math.hypot(p.vx, p.vy) * dt;
   if (p.sprintT !== G.clock && p.energy < 1) {   // every player's legs recover while he isn't sprinting
-    p.energy = Math.min(1, p.energy + SPRINT_GAIN * dt); if (p.energy > 0.35) p.tired = false;
+    p.energy = Math.min(1, p.energy + SPRINT_GAIN * (0.5 + p.st.stamina / 100) * dt); if (p.energy > 0.35) p.tired = false;
   }
 }
 
@@ -1920,7 +2045,7 @@ function step(inputs) {
 
 root.Sim = {
   PS, PACE, W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D, DT, CHARGE_TIME, HALFTIME_LEN, FULLTIME_LEN, GOAL_LEN,
-  newMatch, step, minute, teamRating, TUNE, STYLES, styleLabel, get G() { return G; },
+  newMatch, step, minute, teamRating, teamSheet, STAT_KEYS, TUNE, STYLES, styleLabel, get G() { return G; },
   rules: { callStop, sendOff },   // test hooks (headless benchmark / screenshots)
 };
 })(typeof window !== 'undefined' ? window : globalThis);
