@@ -258,13 +258,19 @@ function makeTeam(def, dir) {
 
 function newBall() {
   return { x: W / 2, y: L / 2, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, lastTouch: null,
-    noTouchP: null, noTouchT: 0, flightT: 0, stealCD: 0, target: null, passer: null, after: null, inNet: 0, roll: 0 };
+    noTouchP: null, noTouchT: 0, flightT: 0, stealCD: 0, target: null, passer: null, after: null, inNet: 0, roll: 0, indirect: null };
 }
 
 function newMatch(homeDef, awayDef, opts) {
   opts = opts || {};
   const A = makeTeam(homeDef, -1), B = makeTeam(awayDef, 1);
-  if (kitClash(A.kit, B.kit) && awayDef.kit2) B.kit = Object.assign({}, B.kit, { stripes: undefined }, awayDef.kit2);
+  if (kitClash(A.kit, B.kit)) {   // colour clash: the away side changes, or failing that the home side
+    const alt = (t, def) => def.kit2 && Object.assign({}, t.kit, { stripes: undefined }, def.kit2);
+    const b2 = alt(B, awayDef), a2 = alt(A, homeDef);
+    if (b2 && !kitClash(A.kit, b2)) B.kit = b2;
+    else if (a2 && !kitClash(a2, B.kit)) A.kit = a2;
+    else if (b2) B.kit = b2;
+  }
   A.opp = B; B.opp = A;
   G = { teams: [A, B], ball: newBall(), state: 'setpiece', sp: null, half: 1, time: 0,
     halfLen: (opts.halfMinutes || 3) * 60, stateT: 0, events: [], humans: [], clock: 0,
@@ -281,6 +287,8 @@ function newMatch(homeDef, awayDef, opts) {
   return G;
 }
 
+// play has stopped: a shot being wound up, a charge or a queued first-time ball mustn't go off at the restart
+function resetHumans() { for (const h of G.humans) { h.charging = false; h.shotT = 0; h.queue = null; } }
 function addHuman(team, src) {
   const h = { team, src, player: null, prev: {}, charging: false, fireT: 0, tackleCD: 0,
     queue: null, lockT: 0, shotT: 0, shotPw: 0, shotLow: false, inp: { dx: 0, dy: 0, held: {}, down: {} } };
@@ -481,6 +489,7 @@ function kick(p, ux, uy, spd, vz, spin) {
   if (G.state === 'play' || spT === 'freekick') offsideSnapshot(p); else G.offside = null;
   if (spT === 'penalty' && G.pen) G.pen.kicked = G.clock;
   if (spT === 'freekick' && G.sp.wallSpots && vz > 60) for (const q of G.sp.wallSpots.keys()) q.jump = 0.35;   // the wall jumps
+  b.indirect = spT === 'freekick' && G.sp.indirect ? p : null;   // can't go straight in: someone else has to touch it first
   b.owner = null; b.vx = ux * spd; b.vy = uy * spd; b.vz = vz; b.z = Math.max(b.z, 0.1);
   b.spin = spin || 0; b.lastTouch = p; b.noTouchP = p; b.noTouchT = 0.25; b.after = null; b.flightT = 0.09; b.target = null; b.passer = null;
   p.fx = ux; p.fy = uy; p.kickAnim = 0.2;
@@ -532,7 +541,7 @@ function throwBall(p, ux, uy, spd, vz) {
   const b = G.ball; G.offside = null;
   b.x = clamp(p.x + ux * 6, 1, W - 1); b.y = p.y + uy * 6; b.z = 17;
   b.owner = null; b.vx = ux * spd; b.vy = uy * spd; b.vz = vz;
-  b.spin = 0; b.lastTouch = p; b.noTouchP = p; b.noTouchT = 0.3; b.after = null; b.flightT = 0.12; b.target = null;
+  b.spin = 0; b.lastTouch = p; b.noTouchP = p; b.noTouchT = 0.3; b.after = null; b.flightT = 0.12; b.target = null; b.indirect = null;
   p.fx = ux; p.fy = uy; p.kickAnim = 0.22;
   if (G.state === 'setpiece') { G.state = 'play'; G.sp = null; }
   emit('throwin', spd);
@@ -639,10 +648,10 @@ function startSetPiece(type, team, x, y, taker, fx, fy) {
   }
   G.sp = { type, team, x, y, t: 0, taker };
   G._ownT = team; team.progT = G.clock; team.progFy = toLocal(team, x, y).fy;
-  Object.assign(b, { owner: taker, target: null, x, y, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, after: null, inNet: 0, inCrowd: false, lastTouch: taker, noTouchP: null });
+  Object.assign(b, { owner: taker, target: null, x, y, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, after: null, inNet: 0, inCrowd: false, lastTouch: taker, noTouchP: null, indirect: null });
   const tp = takerSpot(G.sp, fx, fy);
   Object.assign(taker, { x: tp.x, y: tp.y, fx, fy, vx: 0, vy: 0, state: 'ok', stun: 0 });
-  for (const h of G.humans) h.charging = false;
+  resetHumans();
   emit('setpiece', type);
 }
 
@@ -658,7 +667,7 @@ function setupKickoff(kt) {
     p.boostT = 0; p._mark = null;
     const [hx, hy] = t.form[p.idx];
     const fy = p.role === 'GK' ? 0.03 : Math.min(hy * 0.8, t === kt ? 0.46 : 0.40);
-    const w = toWorld(t, hx, fy);
+    const w = toWorld(t, p.role === 'GK' ? 0.5 : hx, fy);   // (a stand-in keeper still has his outfield slot)
     Object.assign(p, { x: w.x, y: w.y, vx: 0, vy: 0, state: 'ok', stun: 0, fx: 0, fy: t.dir, holdT: 0 });
   }
   const fwd = kt.players.filter(q => q.role !== 'GK').sort((a, c) => kt.form[c.idx][1] - kt.form[a.idx][1]);
@@ -1255,7 +1264,7 @@ function gkCatch(p) {
   if (spd < 70 * PACE || r < pc) {
     Object.assign(b, { owner: p, lastTouch: p, after: null, vx: 0, vy: 0, vz: 0, z: 0, target: null });
     p.holdT = 0; emit('catch');
-    if (G.offside && G.offside.team !== t) G.offside = null;
+    G.offside = null;
   } else if (r < pc + (1 - pc) * 0.65) {
     const side = Math.random() < 0.5 ? -1 : 1;
     Object.assign(b, { vx: side * rand(60, 120) + b.vx * 0.15, vy: t.dir * rand(30, 90), vz: rand(20, 70),
@@ -1267,6 +1276,7 @@ function gkCatch(p) {
 // ---------- contacts ----------
 function knock(p) {
   const b = G.ball, s = Math.hypot(p.vx, p.vy) * 1.1 + 40;
+  if (G.state === 'play') offsideSnapshot(p);   // a slide that plays it on counts as playing it
   Object.assign(b, { vx: p.fx * s + rand(-15, 15), vy: p.fy * s + rand(-15, 15), vz: rand(0, 20),
     lastTouch: p, noTouchP: p, noTouchT: 0.3, after: null, spin: 0, target: null });
 }
@@ -1340,7 +1350,7 @@ function contact() {
       emit('kick', 80); return;
     }
     const from = b.passer;
-    if (G.offside && G.offside.team !== best.team) G.offside = null;
+    G.offside = null;   // he wasn't offside (offsideTouch above), so whoever was is level again
     Object.assign(b, { owner: best, lastTouch: best, after: null, stealCD: 0.35, target: null, passer: null });
     best.think = rand(0.2, 0.35);
     if (from && from !== best && from.team === best.team) received(best, from);
@@ -1444,7 +1454,7 @@ function updateBall(dt) {
       const ahead = 4.5 + Math.min(Math.hypot(p.vx, p.vy) / PACE, 90) / 90 * 2.5, k = Math.min(1, dt * 20);
       b.x += (p.x + p.fx * ahead - b.x) * k; b.y += (p.y + p.fy * ahead - b.y) * k;
     }
-    b.z = 0; b.vz = 0; b.spin = 0; b.vx = p.vx; b.vy = p.vy; b.lastTouch = p;
+    b.z = 0; b.vz = 0; b.spin = 0; b.vx = p.vx; b.vy = p.vy; b.lastTouch = p; b.indirect = null;
     b.roll += Math.hypot(p.vx, p.vy) * dt;
     return;
   }
@@ -1526,7 +1536,10 @@ function checkRules() {
   if (b.y < 0 || b.y > L) {
     const top = b.y < 0;
     const att = G.teams.find(t => oppGoalY(t) === (top ? 0 : L)), def = att.opp;
-    if (Math.abs(b.x - W / 2) < GOAL_W / 2 && b.z < GOAL_H) { scoreGoal(att, top); return; }
+    if (Math.abs(b.x - W / 2) < GOAL_W / 2 && b.z < GOAL_H) {
+      if (!(b.indirect && b.lastTouch === b.indirect)) { scoreGoal(att, top); return; }
+      emit('label', 'INDIRECT - NO GOAL');   // straight in from an indirect free kick: a goal kick (or corner) instead
+    }
     const lt = b.lastTouch ? b.lastTouch.team : att;
     if (lt === def) ballOut('corner', att, b.x < W / 2 ? 2 : W - 2, top ? 2 : L - 2);
     else ballOut('goalkick', def, W / 2 + ps(b.x < W / 2 ? -30 : 30), top ? SIX_D - 6 : L - SIX_D + 6);
@@ -1543,7 +1556,7 @@ function ballOut(type, team, x, y) {
   const b = G.ball;
   G.state = 'out'; G.stateT = 0; G.pending = [type, team, x, y];
   b.owner = null; b.after = null; b.target = null; b.inCrowd = false;
-  for (const h of G.humans) h.charging = false;
+  resetHumans();
   emit('out', type);
 }
 // Advertising boards stand 10 high just behind the lines; over them is the front wall, then the crowd.
@@ -1577,6 +1590,7 @@ function scoreGoal(team, top) {
   { const age = G.clock - (team._wonT || 0); ST(team, age < 4 ? 'gA4' : age < 10 ? 'gA10' : 'gA99'); ST(team, sc && sc.team === team && b.z > 6 ? 'gHead' : 'gFoot'); ST(team, 'gDist', sc ? Math.hypot(W / 2 - sc.x, oppGoalY(team) - sc.y) : 0); }
   G.state = 'goal'; G.stateT = 0;
   b.owner = null; b.inNet = top ? -1 : 1; b.after = null;
+  resetHumans();
   G.lastGoal = { team, scorer: sc ? sc.name : '', og: !!(sc && sc.team !== team), minute: minute(),
     scorerP: sc && sc.team === team ? sc : null, end: top ? -1 : 1 };
   G.goals.push(G.lastGoal);
@@ -1624,11 +1638,11 @@ function judgeCard(off, vic, how) {
   // denying an obvious goal: he had it, he was through on goal, and nobody else was back
   const cover = t.players.some(q => q !== off && q.role !== 'GK' && (q.y - vic.y) * vic.team.dir > 0);
   const [vx, vy] = norm(vic.vx, vic.vy), [gx, gy] = norm(W / 2 - vic.x, ownGoalY(t) - vic.y);
-  if (how.hadBall && dG < ps(180) && !cover && vx * gx + vy * gy > 0.5 && Math.random() < 0.6) return off.yellow ? 'red2' : 'red';
+  if (how.hadBall && dG < ps(180) && !cover && vx * gx + vy * gy > 0.5 && Math.random() < 0.6) return 'red';
   let sev = rand(0, 0.35) + (how.behind ? 0.3 : 0) + (how.late ? 0.3 : 0) + (how.slide ? 0.12 : 0);
   if (t.human) sev *= G.diff.cardMul;
   if (sev > 1.04) return 'red';
-  if (sev > 0.58) { if (off.yellow) return 'red2'; off.yellow = 1; return 'yellow'; }
+  if (sev > 0.58) return 'yellow';   // (a second one becomes red2 when it's shown: see book)
   return null;
 }
 // play stops: the free kick (or penalty, or offside) is set up from the 'foul' state
@@ -1640,7 +1654,7 @@ function callStop(kind, team, x, y, off, vic) {
   if (kind === 'penalty') { f.x = W / 2; f.y = oppGoalY(team) - team.dir * SPOT_D; }
   if (kind === 'freekick') f.wallSpots = pickWall(f);
   Object.assign(b, { owner: null, after: null, target: null, passer: null }); b.vx *= 0.3; b.vy *= 0.3;
-  for (const h of G.humans) h.charging = false;
+  resetHumans();
   ST(team, kind === 'penalty' ? 'penAwarded' : 'freekicks');
   emit('stop', f);
 }
@@ -1691,14 +1705,20 @@ function restartSpot(p, R) {
 }
 // cards are shown at the next stoppage: the ref walks over and holds it up; a red means off you go
 const cardBusy = () => !!G.cardShow || G.pendingCards.length > 0;
+// put a card in the book: a yellow on a man already booked is his second, and off he goes
+function book(c) {
+  let color = c.color;
+  if (color === 'yellow') { if (c.p.yellow) color = 'red2'; else c.p.yellow = 1; }
+  ST(c.p.team, color === 'yellow' ? 'yellows' : 'reds');
+  return color;
+}
 function cards() {
   const cs = G.cardShow;
   if (cs && G.clock - cs.t0 > 1.8) { if (cs.color !== 'yellow') sendOff(cs.p); G.cardShow = null; }
   if (!G.cardShow && G.pendingCards.length && G.state !== 'play' && G.state !== 'halftime' && G.state !== 'fulltime') {
     const c = G.pendingCards.shift();
     if (!c.p.team.players.includes(c.p)) return;
-    G.cardShow = { p: c.p, color: c.color, t0: G.clock };
-    ST(c.p.team, c.color === 'yellow' ? 'yellows' : 'reds');
+    G.cardShow = { p: c.p, color: book(c), t0: G.clock };
     emit('card', G.cardShow);
   }
 }
@@ -1707,6 +1727,14 @@ function sendOff(p) {
   if (i < 0) return;
   t.players.splice(i, 1);
   Object.assign(p, { sentOff: true, state: 'ok', vx: 0, vy: 0, jump: 0 });
+  if (p.role === 'GK' && t.players.length) {   // no keeper left: the defender nearest his own goal puts the gloves on
+    const gy = ownGoalY(t), pool = t.players.filter(q => q.role === 'DF');
+    const k = (pool.length ? pool : t.players).reduce((a, q) => (Math.abs(q.y - gy) < Math.abs(a.y - gy) ? q : a));
+    t.players.splice(t.players.indexOf(k), 1); t.players.unshift(k);   // (players[0] is the keeper everywhere)
+    k.role = 'GK'; k.st.keeping = Math.max(k.st.keeping, 40); k._mark = null; k._slot = null; k._spot = null;
+    for (const h of G.humans) if (h.player === k) h.player = null;
+    for (const q of t.opp.players) if (q._mark === k) q._mark = null;
+  }
   G.offPitch.push(p);
   for (const h of G.humans) if (h.player === p) h.player = null;
   for (const q of t.opp.players) if (q._mark === p) q._mark = null;
@@ -1828,6 +1856,7 @@ function track(dt) {
     const pt = possTeam();
     for (const t of G.teams) if (pt && pt !== t) {
       const ds = t.players.filter(q => q.role === 'DF');
+      if (!ds.length) continue;
       ST(t, 'lineSum', ds.reduce((a, q) => a + toLocal(t, q.x, q.y).fy, 0) / ds.length); ST(t, 'lineN');
     }
   }
@@ -1865,13 +1894,15 @@ function step(inputs) {
     const [type, team, x, y] = G.pending; G.pending = null; G.ball.inCrowd = false;
     startSetPiece(type, team, x, y);
   }
-  if ((G.state === 'play' || G.state === 'setpiece' || G.state === 'out') && G.time >= G.halfLen) {
+  if ((G.state === 'play' || G.state === 'setpiece' || G.state === 'out') && G.time >= G.halfLen && !G.pen) {   // (a penalty is always taken)
     G.state = G.half === 1 ? 'halftime' : 'fulltime'; G.stateT = 0; G.sp = null;
-    // nothing carries over the whistle, except that a red card still means off
+    // nothing carries over the whistle, except the cards: a red still means off
     G.adv = null; G.offside = null; G.foul = null; G.pen = null;
     if (G.cardShow && G.cardShow.color !== 'yellow') sendOff(G.cardShow.p);
-    for (const c of G.pendingCards) if (c.color !== 'yellow') sendOff(c.p);
+    // cards not shown yet still go in the book (so a yellow isn't lost, and a second one still means off)
+    for (const c of G.pendingCards) if (c.p.team.players.includes(c.p) && book(c) !== 'yellow') sendOff(c.p);
     G.cardShow = null; G.pendingCards.length = 0;
+    resetHumans();
     G.ball.owner = null; G.ball.after = null;
     planEnd();
     emit(G.state);

@@ -34,7 +34,7 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - Control still switches automatically to the team-mate nearest the ball. After a manual switch it waits a moment. Press L1 again to move on to the next man.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
-- Esc (or Start) pauses, M mutes (in the menu too), C toggles the CRT scanline filter, ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
+- Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), C toggles the CRT scanline filter, ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
 
 The game runs at 80% of real time (`SPEED` in `game.js`).
 
@@ -65,9 +65,9 @@ Every style is the same set of knobs (line height, pressing zone and counter-pre
 - **Fouls:** a slide that takes the man before the ball, or a standing tackle through the back of him. From behind or late is worse.
 - **Advantage:** in their attacking half the ref waits a moment; if the fouled side keeps the ball, play on ("ADVANTAGE"). If they lose it within a couple of seconds, he brings it back for the free kick.
 - **Free kicks:** defenders retreat ten yards. In shooting range they put up a wall of 2-5 men (they jump for a chipped one) and the attackers line up in the box, onside. Tap fire to pass, hold to shoot, aftertouch to bend it round the wall.
-- **Penalties:** for fouls in the box. Everyone waits outside the box and the D; the keeper guesses a side.
-- **Cards:** yellow for a reckless foul, red for a second yellow, a nasty one, or the last man stopping a clear run on goal. Cards are shown at the next stoppage; a sent-off player walks to the bench and his side plays a man down (red cards show under the score).
-- **Offside:** judged when a team-mate plays the ball (not from throw-ins, corners or goal kicks); flagged when the offside player gets involved, for an indirect free kick. CPU strikers hold the line and CPU passers rarely pick out an offside man; you have to time it yourself.
+- **Penalties:** for fouls in the box. Everyone waits outside the box and the D; the keeper guesses a side. A penalty is always taken, even if time is up.
+- **Cards:** yellow for a reckless foul, red for a second yellow, a nasty one, or the last man stopping a clear run on goal. Cards are shown at the next stoppage; a sent-off player walks to the bench and his side plays a man down (red cards show under the score). If the keeper goes, the defender nearest goal takes the gloves. A card still owed when the half ends goes in the book.
+- **Offside:** judged when a team-mate plays the ball (not from throw-ins, corners or goal kicks); flagged when the offside player gets involved, for an indirect free kick (someone else has to touch it before it can go in). CPU strikers hold the line and CPU passers rarely pick out an offside man; you have to time it yourself.
 
 ## Not yet implemented
 Substitutions, career mode.

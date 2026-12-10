@@ -1050,7 +1050,7 @@ const cache = new WeakMap();
 // mayCreate false: return null instead of drawing a sprite that isn't cached (the caller is out of budget)
 function playerSprite(p, pose, f, sec, extra, shadowed, mayCreate = true) {
   let m = cache.get(p); if (!m) { m = new Map(); cache.set(p, m); }
-  const key = pose + '|' + f + '|' + sec + '|' + (extra || 0) + (shadowed ? '|s' : '');
+  const key = pose + '|' + f + '|' + sec + '|' + (extra || 0) + (shadowed ? '|s' : '') + (p.role === 'GK' ? '|g' : '');   // (an outfielder can go in goal)
   let e = m.get(key);
   if (!e || !live(e)) {
     if (!mayCreate) return null;

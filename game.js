@@ -69,9 +69,10 @@ const keys = new Set();
 const GAME_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft',
   'KeyI', 'KeyJ', 'KeyK', 'KeyL', 'KeyQ', 'KeyE'];
 addEventListener('keydown', e => {
-  if (!running) { menuMusic(); if (e.code === 'KeyM' && e.target.tagName !== 'SELECT') Snd.toggle(); return; }
+  if (!running) { menuMusic(); if (e.code === 'KeyM' && e.target.tagName !== 'SELECT' && !e.repeat) Snd.toggle(); return; }
   if (GAME_KEYS.includes(e.code)) e.preventDefault();
   keys.add(e.code);
+  if (e.repeat) return;   // held down: the toggles below would flicker on and off
   if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
   if (e.code === 'KeyM') Snd.toggle();
   if (e.code === 'KeyC') toggleCrt();
@@ -100,7 +101,10 @@ function toggleCrt(on) {
 // settings saved before the rename (as 'kickabout.*') still count
 const stored = k => localStorage.getItem('linafa27.' + k) ?? localStorage.getItem('kickabout.' + k);
 toggleCrt((() => { try { return stored('crt') !== '0'; } catch (e) { return true; } })());
-addEventListener('blur', () => keys.clear());
+addEventListener('blur', () => { keys.clear(); autoPause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+// switching tabs or windows mid-match pauses it (the sim can't run while the page is hidden anyway)
+function autoPause() { if (running && !paused) togglePause(); }
 
 // Controller first. Pad 1 plays for P1 and pad 2 for P2. The keyboard is one more controller: it plays for the
 // first player without a pad (P2 once a pad is plugged in, P1 otherwise), and joins in for P1 in a one-player game.
@@ -196,7 +200,7 @@ const Snd = {
     if (this.ctx) return;
     const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
     const c = this.ctx = new AC();
-    this.out = c.createGain(); this.out.gain.value = 0.6; this.out.connect(c.destination);
+    this.out = c.createGain(); this.out.gain.value = this.muted ? 0 : 0.6; this.out.connect(c.destination);
     const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
     this.noise = buf;
@@ -205,7 +209,10 @@ const Snd = {
     this.crowd = c.createGain(); this.crowd.gain.value = 0.05;
     src.connect(bp).connect(this.crowd).connect(this.out); src.start();
   },
-  toggle() { this.muted = !this.muted; if (this.out) this.out.gain.value = this.muted ? 0 : 0.6; },
+  toggle() {
+    this.muted = !this.muted; if (this.out) this.out.gain.value = this.muted ? 0 : 0.6;
+    try { localStorage.setItem('linafa27.mute', this.muted ? '1' : '0'); } catch (e) {}
+  },
   burst(freq, dur, vol, type, at) {
     const c = this.ctx; if (!c) return;
     const t = at || c.currentTime;
@@ -256,6 +263,8 @@ const Snd = {
     g.linearRampToValueAtTime(peak, t + 0.25); g.linearRampToValueAtTime(0.05, t + dur);
   },
 };
+
+try { Snd.muted = stored('mute') === '1'; } catch (e) {}   // M is remembered between visits
 
 // ---------- chip instruments, shared by the menu music and the goal batucada ----------
 function chipKit(ctx, dest, noise) {
@@ -549,6 +558,7 @@ function startMatch() {
 function togglePause() {
   paused = !paused;
   if (paused) GoalSamba.stop();
+  else inputGate = true;   // a button pressed on the pause screen mustn't pass or shoot the moment play resumes
   $('pause').classList.toggle('hidden', !paused);
 }
 

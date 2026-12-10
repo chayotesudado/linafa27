@@ -23,7 +23,6 @@ function shade(hex, f) {
   }
   return v;
 }
-const lum = hex => { const [r, g, b] = rgb(hex); return 0.299 * r + 0.587 * g + 0.114 * b; };
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 function hash3(a, b, c) { let h = Math.imul(a | 0, 73856093) ^ Math.imul(b | 0, 19349663) ^ Math.imul(c | 0, 83492791); h = Math.imul(h ^ (h >>> 13), 1274126177); return (h ^ (h >>> 16)) >>> 0; }
 function rng(seed) { let s = seed >>> 0; return () => ((s = Math.imul(s ^ (s >>> 15), 2246822519) + 0x9e3779b9 >>> 0) / 4294967296); }
@@ -596,6 +595,8 @@ const fx = { G: null, last: 0, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, n
   officials: [], banner: null, label: null, whistleT: 0, flagT: 0, pitch: null };
 const OFFICIAL_KIT = { shirt: '#1c1c22', shorts: '#1c1c22', socks: '#1c1c22', trim: '#d8d8d8' };
 const LINESMAN_KIT = { shirt: '#e8b923', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' };
+const REF_KITS = [OFFICIAL_KIT, { shirt: '#e8d830', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' },
+  { shirt: '#e0306a', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' }, { shirt: '#3ad0e8', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' }];
 
 // The pitch and the shade overlay are big (about 1700x2300): cut them into 512px tiles and draw only the
 // ones on screen, so the browser never has to push a whole huge canvas through every frame.
@@ -619,9 +620,10 @@ function initFx(G) {
   Object.assign(fx, { looks: new Map(), G, last: G.clock, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, parts: [], netAnim: null, banner: null, label: null, shake: 0 });
   const mk = (name, kit, x, y, skin, hair) => ({ name, role: 'REF', kitOverride: kit, num: 0, idx: 0, skin, hair,
     x, y, vx: 0, vy: 0, fx: 0, fy: 1, anim: 0, state: 'ok', stateT: 0, jump: 0, kickAnim: 0, forcePose: null, linesman: name !== 'Ref' });
-  // the ref switches to yellow when a team plays in a dark kit
-  const darkKit = G.teams.some(t => lum(t.kit.shirt) < 70);
-  const refKit = darkKit ? { shirt: '#e8d830', shorts: '#1c1c22', socks: '#1c1c22', trim: '#1c1c22' } : OFFICIAL_KIT;
+  // the ref wears black, or the first change kit that stands out from both teams' shirts (stripes included)
+  const far = (a, b) => { const x = rgb(a), y = rgb(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) > 130; };
+  const cols = G.teams.flatMap(t => [t.kit.shirt].concat(t.kit.stripes || []));
+  const refKit = REF_KITS.find(k => cols.every(c => far(k.shirt, c))) || REF_KITS[0];
   fx.officials = [mk('Ref', refKit, W / 2 + 40, L / 2 + 20, '#e0ac85', '#3a3a3a'),
     mk('Line A', LINESMAN_KIT, -5, L / 4, '#f1c9a5', '#7a4a22'), mk('Line B', LINESMAN_KIT, W + 5, L * 0.75, '#c68a5e', '#111111')];
   if (!fx.pitch) { fx.pitch = tiles(makePitch()); fx.shade = tiles(makeShade()); }
@@ -827,7 +829,10 @@ function event(e, G) {
     case 'setpiece':
       fx.whistleT = 0.9;
       if (e.data === 'throw' || e.data === 'corner' || e.data === 'goalkick') fx.flagT = 1.6;
-      if (e.data !== 'kickoff' && e.data !== 'penalty') fx.label = { text: { throw: 'THROW-IN', corner: 'CORNER', goalkick: 'GOAL KICK', freekick: 'FREE KICK' }[e.data], t0: G.clock };
+      if (e.data !== 'kickoff' && e.data !== 'penalty') {
+        const fk = G.sp && G.sp.indirect ? 'INDIRECT FREE KICK' : 'FREE KICK';   // (after an offside: can't be scored direct)
+        fx.label = { text: { throw: 'THROW-IN', corner: 'CORNER', goalkick: 'GOAL KICK', freekick: fk }[e.data], t0: G.clock, y: fk === 'FREE KICK' ? 10 : 38 };   // (the long one would cover the clock)
+      }
       break;
     case 'stop': {   // the whistle for a foul, a penalty or an offside
       const f = e.data;
