@@ -52,7 +52,8 @@ function drawBlended(G, a) {
 }
 function render(el) {
   R.prof.on = showFps;
-  if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else R.draw(ctx, S.G, HUMAN_COLORS);
+  if (S.G && replay) drawReplay(el);
+  else if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else R.draw(ctx, S.G, HUMAN_COLORS);
   if (!showFps) return;
   fpsN++; fpsT += el; fpsWorst = Math.max(fpsWorst, el);
   if (fpsT >= 1) {
@@ -85,11 +86,12 @@ addEventListener('keyup', e => {
   if (e.code === skipKey) { skipKey = null; e.preventDefault(); }
 });
 let skipKey = null;
-// Any key or controller button (bar the pause, sound and frame-rate toggles) skips the half-time and full-time scenes.
+// Any key or controller button (bar the pause, sound and frame-rate toggles) skips goal replays and the half-time and full-time scenes.
 // Not in the first moment after the whistle, so a pass or shot pressed just as time runs out doesn't skip it.
 const NO_SKIP_KEYS = ['Escape', 'KeyP', 'KeyM', 'Backquote'];
 function skipBreak() {
   const G = S.G;
+  if (replay && running && !paused) { if (replay.wall < 0.3) return false; endReplay(); return true; }
   if (!running || paused || !G || G.stateT < 0.8) return false;
   if (G.state === 'halftime') G.stateT = Math.max(G.stateT, S.HALFTIME_LEN);   // the next step kicks off the second half
   else if (G.state === 'fulltime') G.stateT = Math.max(G.stateT, S.FULLTIME_LEN + 0.01);
@@ -543,6 +545,86 @@ function handleEvents(silent) {
   G.events.length = 0;
 }
 
+// ---------- goal replays ----------
+// Every sim step is recorded (players, ball, officials, the match fields the renderer reads, and that step's
+// events), keeping the last few seconds. When a goal's celebration is over, just before the kick-off, the sim
+// waits while the build-up plays back, the shot and the finish in slow motion. Then the live state is put
+// back exactly as it was. Any key or button skips it.
+const REC_MAX = 8 * 60, PRE = 4, POST = 1.1, SLOW = [0.9, 0.5], SLOW_RATE = 0.45;   // seconds; steps are 1/60 s
+const REPLAY_BLEND = ['x', 'y', 'z', 'anim', 'roll'];
+const rec = [];
+let replay = null, replayedGoal = null;
+function prims(o) {   // an object's own plain values (not its references to other objects)
+  const s = {};
+  for (const k in o) { const v = o[k]; if (v === null || (typeof v !== 'object' && typeof v !== 'function')) s[k] = v; }
+  return s;
+}
+function capture(G, events) {
+  const b = G.ball, ents = G.teams[0].players.concat(G.teams[1].players, G.offPitch, R.officials());
+  return { g: prims(G), refs: { sp: G.sp, foul: G.foul, cardShow: G.cardShow, pen: G.pen }, b: prims(b),
+    bRefs: { owner: b.owner, lastTouch: b.lastTouch }, es: ents.map(o => [o, prims(o)]),
+    ev: events ? events.slice() : [], goal: !!events && events.some(e => e.type === 'goal') };
+}
+function record(G) { rec.push(capture(G, G.events)); if (rec.length > REC_MAX) rec.shift(); }
+function applyFrame(G, f, nx, a) {
+  Object.assign(G, f.g, f.refs); Object.assign(G.ball, f.b, f.bRefs);
+  for (const [o, s] of f.es) Object.assign(o, s);
+  if (!nx || a <= 0) return;
+  // part-way to the next recorded step, for smooth motion at any display rate (as drawBlended does live)
+  const lerp = (o, s, t) => { for (const k of REPLAY_BLEND) if (typeof s[k] === 'number' && typeof t[k] === 'number') o[k] = s[k] + (t[k] - s[k]) * a; };
+  if (Math.abs(nx.b.x - f.b.x) + Math.abs(nx.b.y - f.b.y) < 40) lerp(G.ball, f.b, nx.b);
+  nx.es.forEach(([o, t], i) => { const e = f.es[i]; if (e && e[0] === o && Math.abs(t.x - e[1].x) + Math.abs(t.y - e[1].y) < 40) lerp(o, e[1], t); });
+  G.clock = f.g.clock + (nx.g.clock - f.g.clock) * a;
+}
+function resetReplay() {
+  if (replay) R.replayEnd();
+  replay = null; replayedGoal = null; rec.length = 0;
+}
+function startReplay(G) {
+  replayedGoal = G.lastGoal;
+  let gi = -1; for (let i = rec.length - 1; i >= 0; i--) if (rec[i].goal) { gi = i; break; }
+  if (gi < 0) return false;
+  const from = Math.max(0, gi - PRE * 60), to = Math.min(rec.length - 1, gi + POST * 60);
+  // the live state is kept whole (references too: a recorded null, say no goal yet, mustn't stick)
+  const frames = rec.slice(from, to + 1), b = G.ball;
+  const live = { g: Object.assign({}, G), b: Object.assign({}, b), es: frames[0].es.concat(capture(G).es).map(([o]) => [o, Object.assign({}, o)]) };
+  // timers and the like that only exist now (set after the replay's first frame) would read wrongly in the past
+  frames[0].es.forEach(([o, s]) => { for (const k in o) if (!(k in s) && k[0] === '_' && typeof o[k] === 'number') delete o[k]; });
+  replay = { frames, gi: gi - from, pos: 0, fired: 0, live, wall: 0 };
+  applyFrame(G, frames[0]);
+  R.replayStart(G);
+  return true;
+}
+function endReplay() {
+  const G = S.G;
+  applyFrame(G, replay.live);
+  R.replayEnd();
+  replay = null; acc = 0;
+  snapshot(G);   // nothing to blend from: the next frame starts clean
+  inputGate = true;
+}
+function advanceReplay(el) {
+  const r = replay, G = S.G, n = r.frames.length;
+  r.wall += el;
+  const sec = (r.pos - r.gi) / 60, slow = sec > -SLOW[0] && sec < SLOW[1];
+  r.pos = Math.min(n - 1, r.pos + el * SPEED * 60 * (slow ? SLOW_RATE : 1));
+  const i = Math.floor(r.pos);
+  // replay the recorded events up to here, so the net bulges, the turf flies and the crowd reacts again
+  while (r.fired <= i) {
+    applyFrame(G, r.frames[r.fired]);
+    for (const e of r.frames[r.fired].ev) R.event(e, G);
+    r.fired++;
+  }
+  if (r.pos >= n - 1) endReplay();
+}
+function drawReplay(el) {
+  const r = replay, G = S.G, n = r.frames.length, i = Math.min(Math.floor(r.pos), n - 1);
+  applyFrame(G, r.frames[i], r.frames[i + 1], r.pos - i);
+  const left = (n - 1 - r.pos) / 60;
+  R.replayFrame(clamp(Math.max(1 - r.wall / 0.25, 1 - left / 0.2), 0, 1), r.wall);
+  R.draw(ctx, G, HUMAN_COLORS);
+}
+
 // ---------- menu / loop ----------
 let running = false, paused = false, demo = false, acc = 0, last = performance.now();
 const SPEED = 0.8;   // game runs at 80% of real time: a touch slower, more deliberate
@@ -564,7 +646,7 @@ function startMatch() {
   const home = TEAMS[+$('home').value], away = TEAMS[+$('away').value];
   S.newMatch(home, away, { halfMinutes: +$('len').value * SPEED, p2: $('p2').value === 'p2', difficulty: $('diff').value });
   try { localStorage.setItem('linafa27.menu', JSON.stringify(MENU_IDS.map(id => $(id).value))); } catch (e) {}
-  R.resetCam();
+  R.resetCam(); resetReplay();
   $('menu').classList.add('hidden'); $('pause').classList.add('hidden');
   running = true; demo = false; paused = false; acc = 0; keys.clear(); inputGate = true;
   cv.focus();
@@ -595,7 +677,7 @@ function startDemo() {
   const a = Math.floor(Math.random() * TEAMS.length);
   let b = Math.floor(Math.random() * (TEAMS.length - 1)); if (b >= a) b++;
   S.newMatch(TEAMS[a], TEAMS[b === a ? (a + 1) % TEAMS.length : b], { p1: false, halfMinutes: 20, difficulty: 'normal' });
-  R.resetCam(); demo = true; acc = 0;
+  R.resetCam(); resetReplay(); demo = true; acc = 0;
 }
 
 $('start').addEventListener('click', startMatch);
@@ -614,7 +696,13 @@ function frame(now) {
     acc += el * SPEED;
     const inp = demo ? {} : readInputs();
     const t0 = R.prof.on ? performance.now() : 0;
-    while (acc >= DT) { snapshot(S.G); S.step(inp); acc -= DT; handleEvents(demo); }
+    if (replay) { advanceReplay(el); acc = 0; }
+    while (!replay && acc >= DT) {
+      const G = S.G;
+      // the celebration's last step (the next one sets up the kick-off): show the goal again first
+      if (G.state === 'goal' && G.stateT + DT > S.GOAL_LEN && G.lastGoal !== replayedGoal && startReplay(G)) { acc = 0; break; }
+      snapshot(G); S.step(inp); acc -= DT; record(G); handleEvents(demo);
+    }
     if (R.prof.on) R.prof.ms.sim = (R.prof.ms.sim || 0) + performance.now() - t0;
     if (S.G.state === 'fulltime' && S.G.stateT > S.FULLTIME_LEN) { if (demo) startDemo(); else if (running) quitToMenu(true); }
   }

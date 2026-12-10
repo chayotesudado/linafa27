@@ -20,6 +20,7 @@ const GRAV = 450;
 const GROUND_FRICTION = 1.3 * PACE / PS, AIR_FRICTION = 0.12 * PACE / PS;
 const DT = 1 / 60;
 const HALFTIME_LEN = 7, FULLTIME_LEN = 10;   // seconds of walking off / celebrating before play moves on
+const GOAL_LEN = 4.2;                         // a goal's celebration (long enough for the batucada)
 const TAP_TIME = 0.16, CHARGE_TIME = 0.5, AFTERTOUCH_TIME = 0.5;
 
 // Formation slots as [fx, fy]: fx 0..1 across (left→right as the team attacks),
@@ -1907,7 +1908,7 @@ function step(inputs) {
     planEnd();
     emit(G.state);
   }
-  if (G.state === 'goal' && G.stateT > 4.2) setupKickoff(G.lastGoal.team.opp);   // long enough for the batucada
+  if (G.state === 'goal' && G.stateT > GOAL_LEN) setupKickoff(G.lastGoal.team.opp);
   if (G.state === 'halftime' && G.stateT > HALFTIME_LEN) {
     G.half = 2; G.time = 0;
     for (const t of G.teams) t.dir *= -1;
@@ -1918,7 +1919,7 @@ function step(inputs) {
 }
 
 root.Sim = {
-  PS, PACE, W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D, DT, CHARGE_TIME, HALFTIME_LEN, FULLTIME_LEN,
+  PS, PACE, W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D, DT, CHARGE_TIME, HALFTIME_LEN, FULLTIME_LEN, GOAL_LEN,
   newMatch, step, minute, teamRating, TUNE, STYLES, styleLabel, get G() { return G; },
   rules: { callStop, sendOff },   // test hooks (headless benchmark / screenshots)
 };

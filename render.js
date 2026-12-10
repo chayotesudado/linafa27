@@ -916,7 +916,7 @@ function drawHud(g, G, humanColors, t) {
     drawText(g, String(p.num), px + 5 + (p.num < 10 ? 6 : 0), py + 3, { sc, col: '#101010' });
     drawText(g, name, px + 34, py + 3, { sc, col: SILVER, out: '#080c1e' });
   });
-  if (fx.label) {
+  if (fx.label && !fx.replay) {   // (no fresh GOAL! or card captions over a replay)
     const lt = t - fx.label.t0;
     const ld = fx.label.dur || 1.6;
     if (lt > ld) fx.label = null;
@@ -927,7 +927,7 @@ function drawHud(g, G, humanColors, t) {
       drawText(g, fx.label.text, lx + 8, ly + 4, { sc, col: '#ffffff', out: '#2a1c04' });
     }
   }
-  if (fx.banner) {
+  if (fx.banner && !fx.replay) {
     const bn = fx.banner, bt = t - bn.t0;
     const fade = bn.fadeAt === undefined ? 1 : 1 - (t - bn.fadeAt) / 0.25;   // quick fade-out
     if (bt > bn.dur || fade <= 0) fx.banner = null;
@@ -1052,7 +1052,7 @@ function draw(ctx, G, humanColors) {
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
 
   // the controlled player's marker and his legs/shot-power bar: pixel art on the sprites' own 2x grid
-  for (const h of G.humans) {
+  if (!fx.replay) for (const h of G.humans) {
     const p = h.player; if (!p) continue;
     const K = SP.SCALE, X = SX(p.x) - K * 4, top = SY(p.y) - SP.AY * K + 20 * K - (p.jump > 0 ? 6 : 0) + (Math.floor(t * 4) % 2) * K;
     const col = (humanColors && humanColors[h.src]) || '#ffe14a';
@@ -1072,7 +1072,36 @@ function draw(ctx, G, humanColors) {
   if (fade > 0) { ctx.fillStyle = `rgba(8,6,14,${fade.toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
   mark('fx');
   drawRadar(ctx, G, players, humanColors);
-  drawHud(ctx, G, humanColors, t); mark('hud');
+  drawHud(ctx, G, humanColors, t);
+  if (fx.replay) drawReplayHud(ctx);
+  mark('hud');
+}
+
+// ---------- goal replays ----------
+// game.js records the match and plays the frames back through draw(). Meanwhile the renderer's own state
+// (crowd mood, net, particles, banners, camera, officials) is set aside, and the recorded events rebuild it.
+let rpSaved = null;
+function replayStart(G) {
+  rpSaved = { fx: Object.assign({}, fx, { parts: fx.parts.slice() }), offs: fx.officials.map(o => Object.assign({}, o)), cam: Object.assign({}, cam) };
+  Object.assign(fx, { parts: [], netAnim: null, banner: null, label: null, goalTeam: -1, goalUntil: 0, shake: 0, ex: 0.25, exHold: 0,
+    last: G.clock, lastOwner: G.ball.owner, replay: true, replayFade: 1, replayWall: 0 });
+  cam.x = G.ball.x; cam.y = G.ball.y;
+}
+function replayEnd() {
+  if (!rpSaved) return;
+  Object.assign(fx, rpSaved.fx, { replay: false });
+  fx.officials.forEach((o, i) => Object.assign(o, rpSaved.offs[i]));
+  Object.assign(cam, rpSaved.cam);
+  rpSaved = null;
+}
+// fade: 0-1 black over the picture (cuts in and out); wall: seconds since it started (for the blink)
+function replayFrame(fade, wall) { fx.replayFade = fade; fx.replayWall = wall; }
+function drawReplayHud(g) {
+  if (fx.replayFade > 0) { g.fillStyle = `rgba(8,6,14,${fx.replayFade.toFixed(3)})`; g.fillRect(0, 0, CW, CH); }
+  const sc = 2, text = 'REPLAY', w = textWidth(text, sc) + 24, x = CW - w - 10, y = 10;
+  panel(g, x, y, w, 22);
+  if (Math.floor(fx.replayWall * 2.5) % 2 === 0) { g.fillStyle = '#080c1e'; g.fillRect(x + 5, y + 7, 8, 8); g.fillStyle = '#ff3a3a'; g.fillRect(x + 6, y + 8, 6, 6); }
+  drawText(g, text, x + 18, y + 4, { sc, col: SILVER, out: '#080c1e' });
 }
 
 // flag in the linesman's right hand, drawn on the sprites' pixel grid (SP.SCALE screen pixels per art pixel).
@@ -1148,5 +1177,6 @@ function drawLogo(c, t) {
     col: i => GOLD.map((col, r) => ((r + i * 2 + 20 - (cyc % 30)) === 0 ? '#ffffff' : col)), wave: { t: t || 0, speed: 3, amp: 2 } });
 }
 
-window.Render = { RS, CW, CH, prof, draw, resetCam, event, drawLogo, drawText, textWidth };
+window.Render = { RS, CW, CH, prof, draw, resetCam, event, drawLogo, drawText, textWidth,
+  replayStart, replayEnd, replayFrame, officials: () => fx.officials };
 })();
