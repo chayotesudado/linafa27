@@ -78,8 +78,27 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyC') toggleCrt();
   if (e.code === 'Backquote') showFps = !showFps;
   if (e.code === 'KeyQ' && paused) quitToMenu();   // (Q is switch player in play; it only quits from the pause screen)
+  if (!paused && !NO_SKIP_KEYS.includes(e.code) && skipBreak()) skipKey = e.code;
 });
-addEventListener('keyup', e => keys.delete(e.code));
+addEventListener('keyup', e => {
+  keys.delete(e.code);
+  // the key that skipped full time is let go over the menu: don't let it press the focused Start button
+  if (e.code === skipKey) { skipKey = null; e.preventDefault(); }
+});
+let skipKey = null;
+// Any key or controller button (bar the pause/sound/display toggles) skips the half-time and full-time scenes.
+// Not in the first moment after the whistle, so a pass or shot pressed just as time runs out doesn't skip it.
+const NO_SKIP_KEYS = ['Escape', 'KeyP', 'KeyM', 'KeyC', 'Backquote'];
+function skipBreak() {
+  const G = S.G;
+  if (!running || paused || !G || G.stateT < 0.8) return false;
+  if (G.state === 'halftime') G.stateT = Math.max(G.stateT, S.HALFTIME_LEN);   // the next step kicks off the second half
+  else if (G.state === 'fulltime') G.stateT = Math.max(G.stateT, S.FULLTIME_LEN + 0.01);
+  else return false;
+  GoalSamba.stop();
+  inputGate = true;   // the skipping press mustn't carry on into the kick-off
+  return true;
+}
 // The menu music tries to start straight away. Most browsers block sound until the page has had a click or
 // a key press, so then it starts on the first one (anywhere), and a hint says so until it does.
 for (const ev of ['pointerdown', 'touchstart']) addEventListener(ev, () => { if (!running) menuMusic(); }, { passive: true });
@@ -156,6 +175,7 @@ let navDir = null, navT = 0;
 function pollPads(el) {
   const pads = getPads(), edge = i => pads.some(p => { const pr = padPrev.get(p.index) || []; return padBtn(p, i) && !pr[i]; });
   const start = edge(9), back = edge(8), cross = edge(0);
+  const anyBtn = pads.some(p => p.buttons.some((b, i) => i !== 9 && edge(i)));   // any button but Start (pause)
   let dir = null;
   for (const p of pads) {
     const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
@@ -167,6 +187,7 @@ function pollPads(el) {
   let nav = null;   // held directions repeat after a short delay
   if (dir !== navDir) { navDir = dir; navT = 0.4; nav = dir; } else if (dir && (navT -= el) <= 0) { navT = 0.13; nav = dir; }
   if (running) {
+    if (anyBtn) skipBreak();
     if (start) togglePause();
     if (paused && back) quitToMenu();
     return;

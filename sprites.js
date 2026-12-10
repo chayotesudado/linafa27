@@ -1103,15 +1103,21 @@ function fanGrid(look, state, f) {
   // arms. side: -1 left (col 2), 1 right (col 13, shaded)
   const sk = s => (s > 0 ? 'S' : 's'), sl = s => (s > 0 ? 'j' : 'J');
   const armDown = (s, len) => { const x = s < 0 ? 2 : 13; put(x, T + 1, sl(s)); for (let y = T + 2; y <= T + 1 + len; y++) put(x, y, sk(s)); };
-  const armUp = (s, sway) => {
+  // raised: a V out from the shoulder, hands level with the top of the head (the old straight-up arms
+  // reached 3px over the head and read as stilts).
+  // `top` is the hand's row; `sway` (0/1) tips the hand back in towards the head.
+  const armUp = (s, top, sway) => {
     const x = s < 0 ? 2 : 13;
     put(x, T, sl(s)); put(x, T + 1, sl(s));
-    for (let y = hy - 3; y < T; y++) put(x + (y < hy + 2 ? sway : 0), y, sk(s));
+    for (let y = T - 1; y >= top; y--) {
+      const out = y >= T - 2 ? 1 : 2, hand = y <= top + 1;
+      put(x + s * (hand && sway ? out - 1 : out), y, sk(s));
+    }
   };
-  const sway = f ? 1 : -1;
-  if (state === 'cheer') { armUp(-1, 0); armUp(1, 0); }
-  else if (state === 'scarf') { armUp(-1, sway); armUp(1, sway); }
-  else if (state === 'wave') { armDown(-1, 4); armUp(1, sway); }
+  const sway = f ? 1 : 0;
+  if (state === 'cheer') { armUp(-1, hy, 0); armUp(1, hy, 0); }
+  else if (state === 'scarf') { armUp(-1, hy - 1, 0); armUp(1, hy - 1, 0); }
+  else if (state === 'wave') { armDown(-1, 4); armUp(1, hy - 1, sway); }
   else if (state === 'sad') {   // hands on head
     for (const s of [-1, 1]) { const x = s < 0 ? 2 : 13; put(x, T, sl(s)); for (let y = hy + 2; y < T; y++) put(x, y, sk(s)); put(x + (s < 0 ? 1 : -1), hy + 1, sk(s)); }
   } else if (state === 'clap') {
@@ -1131,7 +1137,7 @@ function fanGrid(look, state, f) {
   for (let y = 0; y < 7; y++) for (let x = 0; x < GW; x++) if (hg[y][x] !== '.') put(x, hy + y, hg[y][x]);
   // scarf: held up over the head, or worn round the neck
   if (look.scarf) {
-    if (state === 'scarf') { for (let x = -1; x <= 16; x++) put(x + sway, hy - 3, ((x + 8) >> 1) & 1 ? 'A' : 'a'); }
+    if (state === 'scarf') { for (let x = 0; x <= 15; x++) put(x, hy - 2, ((x + 8 + f) >> 1) & 1 ? 'A' : 'a'); }
     else { for (let x = 5; x <= 10; x++) put(x, T, x & 1 ? 'A' : 'a'); for (let y = T + 1; y <= T + 3; y++) put(9, y, y & 1 ? 'A' : 'a'); }
   }
   // outline everything that isn't outlined yet

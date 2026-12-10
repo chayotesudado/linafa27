@@ -754,7 +754,9 @@ function fanLook(h, G, away) {
 
 function drawCrowd(g, G, ox, oy, t) {
   const x0 = cam.x - VW / 2 - 12, x1 = cam.x + VW / 2 + 12, y0 = cam.y - VH / 2 - 2, y1 = cam.y + VH / 2 + 26;
-  let budget = 12;   // new fan sprites per frame (a goal changes hundreds at once); the rest keep their old pose until there's room
+  // new fan sprites per frame; the rest keep their old pose until there's room. A goal changes hundreds at
+  // once, so for its first couple of seconds the budget goes up to get the whole stand on its feet quickly.
+  let budget = fx.goalTeam >= 0 && G.clock < fx.goalUntil - 3 ? 40 : 12;
   const bIn = G.ball.inCrowd ? G.ball : null;
   seats((wx, wy, h, away) => {
     if (wx < x0 || wx > x1 || wy < y0 || wy > y1) return;
@@ -771,10 +773,10 @@ function drawCrowd(g, G, ox, oy, t) {
       return;
     }
     let state = (h >>> 26) % 3 === 0 ? 'lean' : 'sit', f = Math.sin(t * 9 + (h & 63)) > 0 ? 1 : 0;
-    if (fx.goalTeam >= 0) {
-      if (look.side === fx.goalTeam) state = look.scarf ? 'scarf' : (h & 8) ? 'wave' : 'cheer';
-      else if (look.side === 2) state = thr < 0.5 ? 'clap' : 'stand';
-      else state = thr < 0.7 ? 'sad' : 'sit';
+    if (fx.goalTeam >= 0) {   // everyone goes up for a goal, bar the fans in the other team's colours
+      if (look.side === 1 - fx.goalTeam) state = thr < 0.7 ? 'sad' : 'sit';
+      else if (look.side === 2 && thr < 0.25) state = 'clap';
+      else state = look.scarf ? 'scarf' : (h & 8) ? 'wave' : 'cheer';
     } else {
       const e = fx.ex;
       if (e > thr + 0.45) state = look.scarf ? 'scarf' : (h & 8) ? 'wave' : 'cheer';
@@ -786,7 +788,7 @@ function drawCrowd(g, G, ox, oy, t) {
     if (state === 'sit' || state === 'stand' || state === 'sad' || state === 'lean') f = 0;
     let e = SP.fanSlot(look, state, f, budget > 0);
     if (e && e.made) { budget--; e.made = false; }
-    if (!e) e = SP.fanSlot(look, 'stand', 0, false) || SP.fanSlot(look, 'sit', 0, false);
+    if (!e) e = SP.fanSlot(look, state, 1 - f, false) || SP.fanSlot(look, 'stand', 0, false) || SP.fanSlot(look, 'sit', 0, false);
     if (!e) return;
     const K = SP.SCALE, hop = (state === 'cheer' || state === 'wave' || state === 'scarf') && f ? K : 0;
     const X = Math.round(wx * RS) + ox, Y = Math.round(wy * RS) + oy - hop;
