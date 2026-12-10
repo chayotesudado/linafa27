@@ -865,6 +865,8 @@ function event(e, G) {
     case 'hot': fx.label = { text: e.data.text, t0: G.clock, dur: 2.2, y: 38 }; fx.ex = Math.min(1, fx.ex + 0.3); fx.exHold = 2; break;
     case 'label': fx.label = { text: e.data, t0: G.clock, y: 38 }; fx.ex = Math.min(1, fx.ex + 0.25); fx.exHold = 1.2; break;
     case 'halftime': fx.whistleT = 1.5; fx.banner = { kind: 'title', text: 'HALF TIME', t0: G.clock, dur: 3.5, sub: scoreLine(G) }; break;
+    // half time skipped: the second half starts while the banner is still up, so it fades straight out
+    case 'secondhalf': if (fx.banner && fx.banner.text === 'HALF TIME') fx.banner.fadeAt = G.clock; break;
     case 'fulltime': fx.whistleT = 2; fx.banner = { kind: 'title', text: 'FULL TIME', t0: G.clock, dur: 6, sub: scoreLine(G) }; break;
   }
 }
@@ -927,8 +929,10 @@ function drawHud(g, G, humanColors, t) {
   }
   if (fx.banner) {
     const bn = fx.banner, bt = t - bn.t0;
-    if (bt > bn.dur) fx.banner = null;
+    const fade = bn.fadeAt === undefined ? 1 : 1 - (t - bn.fadeAt) / 0.25;   // quick fade-out
+    if (bt > bn.dur || fade <= 0) fx.banner = null;
     else {
+      g.save(); g.globalAlpha = Math.max(0, Math.min(1, fade));
       const text = bn.kind === 'goal' ? 'GOAL!' : bn.text;
       const target = bn.kind === 'goal' ? 9 : 5;
       const s = Math.min(target, 1 + Math.floor(bt * 40));
@@ -941,6 +945,7 @@ function drawHud(g, G, humanColors, t) {
         panel(g, sx - 8, by + 7 * s + 16, subW + 16, 22);
         drawText(g, bn.sub, sx, by + 7 * s + 20, { sc: ss, col: '#ffffff', out: '#080c1e' });
       }
+      g.restore();
     }
   }
 }
