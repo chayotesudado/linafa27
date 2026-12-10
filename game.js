@@ -630,7 +630,7 @@ let running = false, paused = false, demo = false, acc = 0, last = performance.n
 const SPEED = 0.8;   // game runs at 80% of real time: a touch slower, more deliberate
 
 function fillMenu() {
-  const opts = TEAMS.map((t, i) => `<option value="${i}">${esc(t.name)} (${S.teamRating(t)}) · ${esc(S.styleLabel(t).toLowerCase())}</option>`).join('');
+  const opts = TEAMS.map((t, i) => `<option value="${i}">${esc(t.name)} (${S.teamRating(t)})</option>`).join('');
   $('home').innerHTML = opts; $('away').innerHTML = opts;
   $('away').value = TEAMS.length > 1 ? 1 : 0;
   try {
@@ -639,6 +639,29 @@ function fillMenu() {
   } catch (e) {}
 }
 const MENU_IDS = ['home', 'away', 'p2', 'diff', 'len'];
+
+// team sheets: formation, style and the XI with each player's kind and his two best stats
+const STAT_ABBR = { pace: 'PAC', shooting: 'SHO', passing: 'PAS', dribbling: 'DRI', tackling: 'TAC', heading: 'HEA',
+  strength: 'STR', stamina: 'STA', decisions: 'DEC', keeping: 'GK' };
+const lumOf = c => { const n = parseInt(c.replace('#', '').replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000; };
+function showSheet(el, def, away) {
+  const t = S.teamSheet(def);
+  const dot = p => {
+    const [fx, fy] = p.slot, k = p.role === 'GK' ? t.gkKit : t.kit, x = fy / 0.72;
+    const left = (away ? 1 - x : x) * 92 + 4, top = (away ? 1 - fx : fx) * 84 + 8;
+    const bg = k.stripes ? `linear-gradient(90deg, ${k.stripes} 0 22%, ${k.shirt} 22% 78%, ${k.stripes} 78%)` : k.shirt;   // stripes as side bands: the number stays readable
+    return `<b style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;background:${bg};color:${lumOf(k.shirt) > 150 ? '#14101c' : '#ffffff'}">${p.num}</b>`;
+  };
+  const best = p => {
+    const ks = p.role === 'GK' ? ['keeping', 'passing', 'strength', 'decisions'] : S.STAT_KEYS.filter(k => k !== 'keeping');
+    return ks.map(k => [k, p.st[k]]).sort((a, c) => c[1] - a[1]).slice(0, 2).map(([k, v]) => `${STAT_ABBR[k]} ${v}`).join(' ');
+  };
+  el.innerHTML = `<h3>${esc(t.name)}</h3><div class="tac">${esc(t.formation)} · ${esc(t.label)} <span>· ${t.rating}</span></div>` +
+    `<p class="blurb">${esc(t.blurb)}</p><div class="mini">${t.players.map(dot).join('')}</div>` +
+    `<table class="xi">${t.players.map(p => `<tr><td class="n">${p.num}</td><td class="p">${p.role}</td>` +
+      `<td class="nm">${esc(surname(p.name))}</td><td class="a">${esc(p.arch)}</td><td class="s">${best(p)}</td></tr>`).join('')}</table>`;
+}
+function showSheets() { showSheet($('sheetHome'), TEAMS[+$('home').value], false); showSheet($('sheetAway'), TEAMS[+$('away').value], true); }
 
 function startMatch() {
   Snd.init(); if (Snd.ctx && Snd.ctx.state === 'suspended') Snd.ctx.resume();
@@ -682,6 +705,8 @@ function startDemo() {
 
 $('start').addEventListener('click', startMatch);
 fillMenu();
+for (const id of ['home', 'away']) $(id).addEventListener('change', showSheets);
+showSheets();
 menuMusic();
 $('start').focus();
 startDemo();
