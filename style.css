@@ -7,15 +7,6 @@ body { display: flex; align-items: center; justify-content: center;
 canvas { display: block; image-rendering: pixelated; outline: none; }
 #c { width: 100%; height: 100%; }
 
-/* CRT: scanlines + soft vignette (C to toggle) */
-#crt { position: absolute; inset: 0; pointer-events: none; display: none;
-  background:
-    radial-gradient(ellipse at center, transparent 62%, rgba(0, 0, 0, .38) 100%),
-    repeating-linear-gradient(to bottom, rgba(0, 0, 0, .22) 0, rgba(0, 0, 0, .22) calc(var(--px) / 4),
-      transparent calc(var(--px) / 4), transparent calc(var(--px) / 2)); }
-body.crt #crt { display: block; }
-body.crt #c { filter: saturate(1.12) contrast(1.05); }
-
 /* menus: chunky bevelled panels over the attract-mode match */
 .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
   justify-content: center; text-align: center; font-size: clamp(11px, calc(var(--px) * 4.6), 20px);

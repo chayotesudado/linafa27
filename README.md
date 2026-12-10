@@ -34,7 +34,7 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - Control still switches automatically to the team-mate nearest the ball. After a manual switch it waits a moment. Press L1 again to move on to the next man.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
-- Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), C toggles the CRT scanline filter, ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
+- Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
 
 The game runs at 80% of real time (`SPEED` in `game.js`).
 

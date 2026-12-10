@@ -75,7 +75,6 @@ addEventListener('keydown', e => {
   if (e.repeat) return;   // held down: the toggles below would flicker on and off
   if (e.code === 'Escape' || e.code === 'KeyP') togglePause();
   if (e.code === 'KeyM') Snd.toggle();
-  if (e.code === 'KeyC') toggleCrt();
   if (e.code === 'Backquote') showFps = !showFps;
   if (e.code === 'KeyQ' && paused) quitToMenu();   // (Q is switch player in play; it only quits from the pause screen)
   if (!paused && !NO_SKIP_KEYS.includes(e.code) && skipBreak()) skipKey = e.code;
@@ -86,9 +85,9 @@ addEventListener('keyup', e => {
   if (e.code === skipKey) { skipKey = null; e.preventDefault(); }
 });
 let skipKey = null;
-// Any key or controller button (bar the pause/sound/display toggles) skips the half-time and full-time scenes.
+// Any key or controller button (bar the pause, sound and frame-rate toggles) skips the half-time and full-time scenes.
 // Not in the first moment after the whistle, so a pass or shot pressed just as time runs out doesn't skip it.
-const NO_SKIP_KEYS = ['Escape', 'KeyP', 'KeyM', 'KeyC', 'Backquote'];
+const NO_SKIP_KEYS = ['Escape', 'KeyP', 'KeyM', 'Backquote'];
 function skipBreak() {
   const G = S.G;
   if (!running || paused || !G || G.stateT < 0.8) return false;
@@ -112,14 +111,9 @@ function menuMusic() {
   if (Snd.ctx.state === 'suspended') Snd.ctx.resume().catch(() => {});
   if (!running) Music.start();
 }
-function toggleCrt(on) {
-  const v = on === undefined ? !document.body.classList.contains('crt') : on;
-  document.body.classList.toggle('crt', v);
-  try { localStorage.setItem('linafa27.crt', v ? '1' : '0'); } catch (e) {}
-}
 // settings saved before the rename (as 'kickabout.*') still count
 const stored = k => localStorage.getItem('linafa27.' + k) ?? localStorage.getItem('kickabout.' + k);
-toggleCrt((() => { try { return stored('crt') !== '0'; } catch (e) { return true; } })());
+try { localStorage.removeItem('linafa27.crt'); localStorage.removeItem('kickabout.crt'); } catch (e) {}   // the old CRT filter's setting
 addEventListener('blur', () => { keys.clear(); autoPause(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
 // switching tabs or windows mid-match pauses it (the sim can't run while the page is hidden anyway)
