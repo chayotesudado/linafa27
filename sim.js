@@ -73,21 +73,23 @@ const FORMATIONS = {
 //   strength   shoulder to shoulder: holding the ball, winning it, aerial duels, not being shoved aside
 //   stamina    sprint legs (drain and recovery); how much a player slows, and pressing fades, as a half goes on
 //   decisions  the CPU brain: pass choice, spotting offside, shot selection, how quickly he re-reads the game
-//   keeping    goalkeepers only
-const STAT_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'tackling', 'heading', 'strength', 'stamina', 'decisions', 'keeping'];
+//   keeping      goalkeepers: shot-stopping (reactions, spring, hands)
+//   consistency  goalkeepers: how often he has a bad moment (a late reaction, a dive the wrong way, a fumble, the odd
+//                howler) and how much his form swings from one match to the next
+const STAT_KEYS = ['pace', 'shooting', 'passing', 'dribbling', 'tackling', 'heading', 'strength', 'stamina', 'decisions', 'keeping', 'consistency'];
 const POS_MOD = {
-  GK: { pace: -15, shooting: -40, passing: -15, dribbling: -35, tackling: -40, heading: -30, strength: 0, stamina: -10, decisions: 0, keeping: 0 },
-  DF: { pace: -4, shooting: -20, passing: -8, dribbling: -12, tackling: 6, heading: 6, strength: 6, stamina: 0, decisions: 0, keeping: -70 },
-  MF: { pace: 0, shooting: -6, passing: 6, dribbling: 2, tackling: -6, heading: -8, strength: -4, stamina: 4, decisions: 4, keeping: -70 },
-  FW: { pace: 5, shooting: 6, passing: -4, dribbling: 4, tackling: -25, heading: 0, strength: 0, stamina: -4, decisions: -2, keeping: -70 },
+  GK: { pace: -15, shooting: -40, passing: -15, dribbling: -35, tackling: -40, heading: -30, strength: 0, stamina: -10, decisions: 0, keeping: 0, consistency: -10 },
+  DF: { pace: -4, shooting: -20, passing: -8, dribbling: -12, tackling: 6, heading: 6, strength: 6, stamina: 0, decisions: 0, keeping: -70, consistency: -60 },
+  MF: { pace: 0, shooting: -6, passing: 6, dribbling: 2, tackling: -6, heading: -8, strength: -4, stamina: 4, decisions: 4, keeping: -70, consistency: -60 },
+  FW: { pace: 5, shooting: 6, passing: -4, dribbling: 4, tackling: -25, heading: 0, strength: 0, stamina: -4, decisions: -2, keeping: -70, consistency: -60 },
 };
 // What kind of player: strengths paid for with weaknesses, roughly level overall. Picked per player from his name
 // (so a squad stays the same every match), more often the kinds his team's style wants (SQUAD below).
 const ARCHETYPES = {
   GK: {
-    'shot-stopper': { keeping: 4, passing: -6, pace: -2 },
-    'sweeper keeper': { passing: 8, pace: 6, decisions: 4, keeping: -4 },
-    'commanding': { strength: 8, heading: 8, keeping: 1, pace: -6 },
+    'shot-stopper': { keeping: 4, passing: -6, pace: -2, consistency: -6 },     // spectacular, and erratic with it
+    'sweeper keeper': { passing: 8, pace: 6, decisions: 4, keeping: -4, consistency: -2 },
+    'commanding': { strength: 8, heading: 8, keeping: 1, pace: -6, consistency: 6 },
   },
   DF: {
     'stopper': { tackling: 6, strength: 10, heading: 10, pace: -8, passing: -8, dribbling: -8, decisions: -2 },
@@ -148,7 +150,7 @@ function buildStats(r, slot, style, force) {
   if (force && ARCHETYPES[pos][force]) arch = force;
   const st = {};
   for (const k of STAT_KEYS) {
-    const spread = k === 'keeping' ? 3 : 5;   // this player's own quirks
+    const spread = k === 'keeping' ? 3 : k === 'consistency' ? 12 : 5;   // this player's own quirks (keepers vary a lot in how reliable they are)
     const v = r.rating + POS_MOD[pos][k] + (ARCHETYPES[pos][arch][k] || 0) + (sq.bias[k] || 0) + Math.round((prand(r.name, k) * 2 - 1) * spread);
     st[k] = clamp(r.over[k] != null ? r.over[k] : v, 10, 99);
   }
@@ -212,7 +214,6 @@ const STYLE_BASE = {
   pressZone: 0.55,  // the nearest man closes the carrier down when the ball is below this fy; otherwise he jockeys
   press2Zone: 0.45, // extra pressers join below this
   pressers: 1,      // how many extra pressers
-  pressSpeed: 1,
   contain: 0.6,     // speed of the jockeying man when not pressing
   cpress: 0,        // counter-press: players who swarm the ball right after losing it
   cpressT: 0,       // ...for this many seconds
@@ -231,22 +232,14 @@ const STYLE_BASE = {
   switchBias: 0,    // bonus for switching play to the far side
   dribble: 0,       // chance to take a man on instead of passing when pressed
   skill: 0,         // chance to try a skill move on a man in the way
-  skillWin: 0, skillLoss: 1,   // skill move success bonus / how badly a failed one goes
   shootDist: 150, shootEager: 1, crossBias: 0.12,
-  shotPow: 1, shotErr: 1, headPow: 1, headErr: 1,   // long shots and headers
   boxCrash: 0,      // centre-backs go up for corners
   secondBall: 0,    // team-mates who crowd the landing spot of a long ball
-  oneTwo: 1,        // speed burst for completing a one-two
   // transitions
   counter: 0,       // seconds of all-out forward play after winning the ball...
   counterZone: 0.5, // ...if it was won below this fy
   counterLong: 0,   // ...going long to a forward first
-  counterBoost: 1,  // ...with the runners sprinting this much faster
   possClock: 9,     // seconds without going forward before the carrier is forced to try something
-  // momentum
-  sig: null,        // signature event that makes the team "hot"...
-  sigN: 1,          // ...once it has happened this many times
-  hot: {}, hotText: '', hotDur: 8,
 };
 const STYLES = {
   balanced: {},
@@ -254,45 +247,39 @@ const STYLES = {
   positional: {
     label: 'POSITIONAL', blurb: 'Short passes, wingers on the touchline, swarms the ball after losing it, high line. Weak to balls over the top.', restD: 1, line: 0.035, block: 0.56, compact: 0.78, width: 1.75, ballPull: 0.08, depth: 0.03, spacing: 50, supR: 60,
     pressZone: 0.62, press2Zone: 0.5, cpress: 3, cpressT: 5, tempo: 1.8, prog: 0.34, finalProg: 0.6, boxPass: 26, safe: 1.3, range: 210, through: 16,
-    skill: 0.04, shootDist: 150, shootEager: 1, crossBias: 0.04, oneTwo: 1.35, possClock: 8,
-    sig: 'chain', hot: { tempo: 2.8, through: 20, prog: 0.45 }, hotText: 'TIKI-TAKA!',
+    skill: 0.04, shootDist: 150, shootEager: 1, crossBias: 0.04, possClock: 8,
   },
   // Klopp/Rangnick: losing the ball is the trigger. Narrow, high, vertical, shoot fast. Tires as the half goes on.
   gegenpress: {
     label: 'GEGENPRESS', blurb: 'Charges the ball the moment it is lost, then straight forward. Tires as each half goes on.', restD: 0.7, line: 0.06, block: 0.5, compact: 0.62, shift: 0.42, width: 1.05, ballPull: 0.25, depth: 0.04,
-    pressZone: 1, press2Zone: 0.85, pressers: 2, pressSpeed: 1.03, cpress: 4, cpressT: 4, stamina: 0.4, tackle: 1.15,
+    pressZone: 1, press2Zone: 0.85, pressers: 2, cpress: 4, cpressT: 4, stamina: 0.4, tackle: 1.15,
     tempo: 1.6, prog: 1.0, safe: 0.75, backPen: 0.6, through: 14, dribble: 0.15, shootDist: 165, shootEager: 1.1,
     counter: 4, counterZone: 1, possClock: 6,
-    sig: 'press', sigN: 2, hot: { pressSpeed: 1.18, pressers: 3, cpress: 5, stamina: 0 }, hotText: 'GEGENPRESS!',
   },
   // Mourinho/Simeone: two deep compact lines, press only in the danger zone, two forwards kept up, then go long and sprint.
   lowblock: {
     label: 'LOW BLOCK', blurb: 'Two deep, narrow lines and two forwards kept up. Wins it, goes long and sprints. Gives away possession.', restD: 0.5, line: -0.12, block: 0.42, compact: 0.6, shift: 0.22, fwdHigh: 2, width: 1.2, depth: -0.03,
     pressZone: 0.34, press2Zone: 0.3, contain: 0.5, tackle: 1.1, tempo: 1.2, prog: 0.8, safe: 0.9, through: 14, range: 300,
-    shootDist: 160, counter: 4, counterZone: 0.45, counterLong: 45, counterBoost: 1.18, possClock: 8,
-    sig: 'counter', sigN: 2, hot: { counterBoost: 1.25, pressZone: 0.4 }, hotText: 'ON THE BREAK!', hotDur: 20,
+    shootDist: 160, counter: 4, counterZone: 0.45, counterLong: 45, possClock: 8,
   },
   // Pulis/Dyche: launch it at the big man, crowd the second ball, cross it, shoot from anywhere, attack set pieces.
   direct: {
     label: 'DIRECT', blurb: 'Long balls to the big man, crowds the knock-down, crosses it, shoots from anywhere. Dangerous at set pieces.', line: -0.03, block: 0.6, compact: 0.8, width: 1.35, pressZone: 0.72, press2Zone: 0.55, tackle: 1.5,
     tempo: 1.4, prog: 0.9, safe: 0.7, longBias: 34, range: 330, through: 10, shootDist: 215, shootEager: 1.5, crossBias: 0.5,
-    shotPow: 1.15, shotErr: 1.6, headPow: 1.35, headErr: 1.4, boxCrash: 1, secondBall: 2, possClock: 6,
-    sig: 'header', sigN: 6, hot: { longBias: 50, secondBall: 3, crossBias: 0.8 }, hotText: 'ROUTE ONE!', hotDur: 12,
+    boxCrash: 1, secondBall: 2, possClock: 6,
   },
   // Gasperini/Bielsa: man-to-man all over the pitch, defenders join in, fast and full of tackles.
   manmark: {
     label: 'MAN-MARKING', blurb: 'Everyone follows his man all over the pitch, lots of tackles. Beat one man and it falls apart.', restD: 0.15, line: 0.04, block: 0.6, compact: 0.85, width: 1.4, depth: 0.05, overlap: 0.14, manMark: 1,
-    pressZone: 1, press2Zone: 0.6, pressSpeed: 1.05, cpress: 2, cpressT: 3, tackle: 1.6,
+    pressZone: 1, press2Zone: 0.6, cpress: 2, cpressT: 3, tackle: 1.6,
     tempo: 1.8, prog: 0.8, safe: 0.9, through: 12, dribble: 0.2, skill: 0.1, shootDist: 170, shootEager: 1.2, possClock: 7,
-    sig: 'press', sigN: 3, hot: { overlap: 0.24, tempo: 2.3, pressSpeed: 1.12 }, hotText: 'FULL THROTTLE!',
   },
   // Diniz/street football: everyone near the ball, dribbles, flicks, then a sudden switch to the one man left wide.
   flair: {
     label: 'FLAIR', blurb: 'Crowds the ball, dribbles and tricks, then a sudden switch. The far side is left empty.', restD: 0.15, line: 0.02, block: 0.6, compact: 0.72, shift: 0.6, width: 0.9, ballPull: 0.5, gather: 0.3, farOutlet: 1,
     spacing: 24, supR: 46, pressZone: 0.65, press2Zone: 0.5, cpress: 2, cpressT: 2,
-    tempo: 1.1, prog: 0.5, safe: 1.1, switchBias: 28, through: 8, dribble: 0.45, skill: 0.5, skillWin: 0.18, skillLoss: 1.8,
+    tempo: 1.1, prog: 0.5, safe: 1.1, switchBias: 28, through: 8, dribble: 0.45, skill: 0.5,
     shootDist: 165, crossBias: 0.06, possClock: 9,
-    sig: 'skill', sigN: 4, hot: { skill: 0.8, dribble: 0.6, skillWin: 0.3 }, hotText: 'JOGO BONITO!',
   },
 };
 const STYLE_DIST = ['spacing', 'supR', 'range', 'shootDist'];   // knobs in pitch units (written at PS = 1)
@@ -300,7 +287,7 @@ function styleOf(name) {
   const k = STYLES[name] ? name : 'balanced';
   const s = Object.assign({ key: k }, STYLE_BASE, STYLES[k]);
   for (const d of STYLE_DIST) s[d] = ps(s[d]);
-  return { S: s, SH: Object.assign({}, s, s.hot) };
+  return { S: s };
 }
 const styleLabel = def => styleOf(def.style).S.label;
 // a team as the menu shows it: formation, style and the generated squad
@@ -310,14 +297,14 @@ function teamSheet(def) {
     rating: teamRating(def),
     players: t.players.map(p => ({ name: p.name, num: p.num, role: p.role, arch: p.arch, rating: p.rating, st: p.st, slot: t.form[p.idx] })) };
 }
-const sty = t => (t.hotT > G.clock ? t.SH : t.S);
+const sty = t => t.S;
 const countering = t => t.counterT > G.clock;
 const highFw = p => { const n = sty(p.team).fwdHigh; return n > 0 && p.role === 'FW' && p.idx >= 11 - n; };
 const TIRED_PACE = 0.72;   // legs gone (sprint energy ran out): this slow until they have partly recovered
 const halfGone = () => clamp(G.time / G.halfLen, 0, 1);
 // as each half wears on everyone slows a touch, the less stamina the more (about 7% by the end at 50, 2% at 85)
 const legs = p => 1 - (1 - p.st.stamina / 100) * 0.14 * halfGone();
-const pace = p => p.speed * legs(p) * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1) * (1 - (p.bog || 0));
+const pace = p => p.speed * legs(p) * (p.tired ? TIRED_PACE : 1) * (1 - (p.bog || 0));
 // pressing tires a stamina team out as each half goes on; a player with more stamina keeps it up longer
 const fatigue = (t, p) => 1 - sty(t).stamina * halfGone() * (p ? clamp(1.6 - p.st.stamina / 100 * 1.2, 0.4, 1.5) : 1);
 // how hard he is to take the ball off: mostly close control, some pace
@@ -327,12 +314,6 @@ const strengthEdge = (a, b) => (60 + a.st.strength * 0.4) / (60 + b.st.strength 
 // the CPU brain: 1 at decisions 50, toward 0 for the best, up to ~1.6 for the worst
 const muddle = p => clamp((100 - p.st.decisions) / 50, 0.05, 1.8);
 const ST = (t, k, v) => { t.stats[k] = (t.stats[k] || 0) + (v === undefined ? 1 : v); };
-function sigEvent(t, kind) {
-  const s = t.S;
-  if (s.sig !== kind || G.clock < t.hotCD || G.state !== 'play' || ++t.sigC < s.sigN) return;
-  t.sigC = 0; t.hotT = G.clock + s.hotDur; t.hotCD = t.hotT + 60; ST(t, 'hot');
-  emit('hot', { team: t, text: `${t.short} ${s.hotText}` });
-}
 
 const vsHuman = t => !t.human && !!t.opp.human;   // CPU team facing a human
 const slideReach = p => (p.team.human ? G.diff.slideReach : 9);
@@ -368,8 +349,7 @@ function makeTeam(def, dir) {
     gkKit: Object.assign({ shirt: '#22aa44', shorts: '#111111', socks: '#22aa44' }, def.gkKit),
     dir, form: FORMATIONS[formation], formation, score: 0, players: [], human: null, opp: null,
     chaser: null, press: [], crowd: [],
-    style: def.style, ...styleOf(def.style), hotT: 0, hotCD: 0, counterT: 0, lostT: -99, progT: 0, progFy: 0, chain: 0, sigC: 0,
-    labelT: -99, stats: {},
+    style: def.style, ...styleOf(def.style), counterT: 0, lostT: -99, progT: 0, progFy: 0, chain: 0, stats: {},
   };
   const rs = []; for (let i = 0; i < 11; i++) rs.push(roster[i] || parsePlayer(['Trialist ' + (i + 1), roles[i], 55], i));
   // the style's core players: the most central (or, for wide kinds, the widest) slot of that position
@@ -387,7 +367,7 @@ function makeTeam(def, dir) {
       speed: (55 + st.pace * 0.28) * PACE,
       x: W / 2, y: L / 2, vx: 0, vy: 0, fx: 0, fy: dir,
       state: 'ok', stateT: 0, stun: 0, headCD: 0, think: 0, anim: 0, jump: 0, kickAnim: 0,
-      holdT: 0, missCD: 0, reactT: 0, threat: false, slideWon: false, boostT: 0, boost: 1, energy: 1, tired: false, sprintT: -1,
+      holdT: 0, missCD: 0, reactT: 0, threat: false, slideWon: false, energy: 1, tired: false, sprintT: -1,
       skin: SKINS[h % SKINS.length], hair: HAIRS[(h >>> 5) % HAIRS.length],
     });
   }
@@ -519,6 +499,9 @@ function newMatch(homeDef, awayDef, opts) {
   if (opts.p2) addHuman(B, 'p2');
   G.diff = DIFFICULTY[opts.difficulty] || DIFFICULTY.normal;
   for (const t of G.teams) for (const p of t.players) {
+    // today's form, in goal: a reliable keeper is much the same every match, an erratic one has his days
+    const z = (Math.random() + Math.random() + Math.random() - 1.5) * 2;   // roughly normal, -3..3
+    p.gkForm = clamp(1 + z * (100 - p.st.consistency) / 100 * 0.1, 0.75, 1.15);
     if (vsHuman(t)) { p.speed *= G.diff.cpuSpeed; p.st.keeping = clamp(p.st.keeping + (p.role === 'GK' ? G.diff.cpuKeeper : 0), 10, 99); }
     if (t.human && p.role === 'GK') p.st.keeping = clamp(p.st.keeping + G.diff.humanKeeper, 10, 99);
   }
@@ -527,7 +510,7 @@ function newMatch(homeDef, awayDef, opts) {
 }
 
 // play has stopped: a shot being wound up, a charge or a queued first-time ball mustn't go off at the restart
-function resetHumans() { for (const h of G.humans) { h.charging = false; h.shotT = 0; h.queue = null; } }
+function resetHumans() { for (const h of G.humans) { h.charging = false; h.shotT = 0; h.queue = null; h.pk = null; } }
 function addHuman(team, src) {
   const h = { team, src, player: null, prev: {}, charging: false, fireT: 0, tackleCD: 0,
     queue: null, lockT: 0, shotT: 0, shotPw: 0, shotLow: false, inp: { dx: 0, dy: 0, held: {}, down: {} } };
@@ -831,10 +814,11 @@ function cpuShoot(p) {
   const t = p.team, gy = oppGoalY(t), k = t.opp.players[0], s = sty(t);
   const far = Math.hypot(W / 2 - p.x, gy - p.y) > ps(110);   // long shots: hit harder and wilder by some styles
   let side = k.x < W / 2 ? 1 : -1; if (Math.random() < 0.25) side = -side;
-  const tx = W / 2 + side * (GOAL_W / 2 - rand(3, 8));
+  // aims for a side, not always right in the corner: the better the shooter, the tighter to the post
+  const tx = W / 2 + side * (GOAL_W / 2 - rand(3, 8 + (100 - p.st.shooting) * 0.25));
   let [ux, uy] = norm(tx - p.x, gy - p.y);
-  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.22 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1) * (far ? s.shotErr : 1));
-  const spd = (210 + p.st.shooting * 0.9 + rand(-20, 20)) * (far ? s.shotPow : 1) * PACE;
+  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.22 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1));
+  const spd = (210 + p.st.shooting * 0.9 + rand(-20, 20)) * PACE;
   // the lift it was always struck with (rand 12-50 at PS = 1), re-aimed so it's at the same height at the goal
   const D = Math.hypot(tx - p.x, gy - p.y), T1 = D / PS / (spd / PACE), T = D / spd;
   const z1 = rand(12, 50) * T1 - GRAV / 2 * T1 * T1;   // (below 0: it has bounced by then)
@@ -844,7 +828,7 @@ function cpuShoot(p) {
 function noteShot(p) {
   const t = p.team;
   ST(t, 'shots'); if (Math.hypot(W / 2 - p.x, oppGoalY(t) - p.y) > ps(110)) ST(t, 'longShots');
-  if (countering(t)) { ST(t, 'cShots'); sigEvent(t, 'counter'); }
+  if (countering(t)) ST(t, 'cShots');
   emit('shot');
 }
 // a ball into the box from out wide
@@ -857,19 +841,18 @@ function cpuCross(p) {
 // step-over, flick or nutmeg on the man in the way: he's left standing, or the ball squirts loose
 function trySkill(p, o) {
   const t = p.team, s = sty(t), b = G.ball;
-  const pc = clamp(0.38 + s.skillWin + (p.st.pace * 0.5 + p.st.dribbling * 1.5) / 400 - o.st.tackling / 260, 0.15, 0.85);
+  const pc = clamp(0.38 + (p.st.pace * 0.5 + p.st.dribbling * 1.5) / 400 - o.st.tackling / 260, 0.15, 0.85);
   ST(t, 'skills');
   if (Math.random() < pc) {
-    o.stun = 0.75; p.boostT = 0.7; p.boost = 1.3;
+    o.stun = 0.75;
     const side = Math.sign((o.x - p.x) * p.fy - (o.y - p.y) * p.fx) || 1;
     [p.fx, p.fy] = rot(p.fx, p.fy, -side * 0.7);
     ST(t, 'skillOk'); emit('skill', p);
-    sigEvent(t, 'skill');
   } else {
     const [ux, uy] = norm(o.x - p.x, o.y - p.y);
     Object.assign(b, { owner: null, vx: ux * 70 + rand(-30, 30), vy: uy * 70 + rand(-30, 30), vz: rand(5, 25),
       lastTouch: p, noTouchP: p, noTouchT: 0.35, after: null, target: null, passer: null });
-    p.stun = 0.45 * s.skillLoss;
+    p.stun = 0.45;
   }
   p.think = rand(0.3, 0.5);
 }
@@ -908,7 +891,7 @@ function takerSpot(sp, fx, fy) {
 function setupKickoff(kt) {
   for (const t of G.teams) { t.counterT = 0; t.lostT = -99; t.chain = 0; }
   for (const t of G.teams) for (const p of t.players) {
-    p.boostT = 0; p._mark = null;
+    p._mark = null;
     const [hx, hy] = t.form[p.idx];
     const fy = p.role === 'GK' ? 0.03 : Math.min(hy * 0.8, t === kt ? 0.46 : 0.40);
     const w = toWorld(t, p.role === 'GK' ? 0.5 : hx, fy);   // (a stand-in keeper still has his outfield slot)
@@ -975,8 +958,10 @@ function penaltyRun(p) {
   if (cardBusy() || sp.t < 1.0) { if (walkTo(p, sp.x - ux * 16, sp.y - uy * 16, 0.45)) { p.fx = ux; p.fy = uy; } return; }
   if (sp.t < 1.6) { p.vx = p.vy = 0; p.fx = ux; p.fy = uy; return; }
   if (dist(p, G.ball) > 6) { moveTo(p, sp.x - ux * 3, sp.y - uy * 3, 0.7); return; }
-  const gy = oppGoalY(t), side = Math.random() < 0.5 ? -1 : 1;
-  const tx = Math.random() < 0.1 ? W / 2 + rand(-6, 6) : W / 2 + side * (GOAL_W / 2 - rand(4, 11));
+  const gy = oppGoalY(t), gk = G.pen && G.pen.gk;
+  let side = Math.random() < 0.5 ? -1 : 1;
+  if (gk && gk.state === 'dive' && Math.abs(gk.vx) > 20 && Math.random() < 0.85) side = -Math.sign(gk.vx);   // he went early: the other way
+  const tx = Math.random() < 0.1 ? W / 2 + rand(-6, 6) : W / 2 + side * (GOAL_W / 2 - rand(1, 10));   // (tight to the post: the odd one goes wide)
   let [dx, dy] = norm(tx - p.x, gy - p.y);
   [dx, dy] = rot(dx, dy, (1 - p.st.shooting / 100) * 0.12 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1));
   kick(p, dx, dy, (250 + p.st.shooting * 0.6) * PACE, rand(20, 125) / PS * PACE, 0);
@@ -988,9 +973,11 @@ function gkDistribute(p) {
   const c = bestPass(p);
   const shortP = longGame ? 0.1 : s.safe > 1.2 ? 0.9 : 0.5;   // positional teams play out from the back
   if (c && !c.blocked && c.d < ps(160) && Math.random() < shortP) { passTo(p, c.mate, false); return; }
-  const fw = t.players.filter(m => m.role === 'FW');
+  // (he looks up first: a man standing offside is left out, unless the keeper misreads it)
+  const offL = secondLast(t), on = m => !inOffsidePos(m, offL, p.y * t.dir) || Math.random() < 0.05 * muddle(p);
+  const fw = t.players.filter(m => m.role === 'FW' && on(m));
   if (longGame && fw.length) { passTo(p, fw[Math.floor(Math.random() * fw.length)], true); return; }
-  let mates = t.players.filter(m => m.role === 'FW' || m.role === 'MF');
+  let mates = t.players.filter(m => (m.role === 'FW' || m.role === 'MF') && on(m));
   if (!mates.length) mates = t.players.filter(m => m !== p);   // (everyone up front has been sent off)
   passTo(p, mates[Math.floor(Math.random() * mates.length)], true);
 }
@@ -1043,11 +1030,16 @@ const BUTTONS = ['pass', 'thru', 'shoot', 'lob', 'sw', 'press', 'sprint'];
 const KICKS = ['pass', 'thru', 'lob', 'shoot'];
 const SPRINT_DRAIN = 0.3, SPRINT_GAIN = 0.16;   // each player's legs: ~3 s of sprinting when fresh, ~6 s to refill
 const SHOT_WINDUP = 0.16;   // the shot goes this long after the button is let go: a second tap in that time keeps it low
+const LOB_CHARGE = 0.8;     // holding lob this long hits it as far as it goes
 
 function humanControl(h, p, dt) {
   const b = G.ball, i = h.inp, dn = i.down;
   const sp = G.state === 'setpiece' ? G.sp : null;
   const isTaker = sp && sp.taker === p;
+  if (G.pen && G.pen.gk === p) { humanPenKeeper(h, p, dt); return; }
+  if (isTaker && sp.type === 'penalty') { humanPenalty(h, p, dt); return; }
+  const inHands = p.role === 'GK' && b.owner === p && G.state === 'play';
+  if (inHands && (p.holdT += dt) > 6) { gkDistribute(p); return; }   // six seconds and he has to let it go
   const aftertouching = b.after && b.after.h === h;
   const hasBall = b.owner === p;
   const mag = aftertouching ? 0 : Math.hypot(i.dx, i.dy);
@@ -1070,6 +1062,7 @@ function humanControl(h, p, dt) {
     if (!isTaker) { const s = pace(p) * k * (p.stun > 0 ? 0.3 : 1); p.vx = ux * s; p.vy = uy * s; }
   } else { p.vx *= 0.75; p.vy *= 0.75; }
   if (isTaker) { p.vx = p.vy = 0; const tp = takerSpot(sp, p.fx, p.fy); p.x = tp.x; p.y = tp.y; }
+  if (inHands) keepInBox(p);
 
   if (h.shotT) {   // winding up to shoot: a second tap makes it a low drive
     if (!hasBall) { h.shotT = 0; return; }
@@ -1077,6 +1070,8 @@ function humanControl(h, p, dt) {
     if (G.clock >= h.shotT) { h.shotT = 0; humanShot(h, p, h.shotPw, h.shotLow); }
     return;
   }
+  if (dn.lob) h.lobT0 = G.clock;   // how long lob was held, for a first-time ball played after it's let go
+  else if (!i.held.lob && h.lobT0 !== null && h.lobT0 !== undefined) { h.lobHeld = G.clock - h.lobT0; h.lobT0 = null; }
   let act = KICKS.find(k => dn[k]) || null;
   if (act && !hasBall) {
     if (!b.owner && b.z > 5 && dist(p, b) < 18) { p.jump = 0.35; p._headK = act === 'pass' || act === 'thru' ? 'pass' : 'shot'; }
@@ -1092,8 +1087,11 @@ function humanControl(h, p, dt) {
   if (hasBall && act) {
     h.queue = null;
     const throwIn = isTaker && sp.type === 'throw';
-    if (act === 'shoot') { h.charging = true; h.fireT = i.held.shoot ? 0 : TAP_TIME + (CHARGE_TIME - TAP_TIME) * 0.45; }
-    else {
+    if (act === 'shoot') { h.charging = true; h.chargeK = 'shoot'; h.chargeMax = CHARGE_TIME; h.fireT = i.held.shoot ? 0 : TAP_TIME + (CHARGE_TIME - TAP_TIME) * 0.45; }
+    else if (act === 'lob' && !throwIn) {   // the longer it's held, the further it goes
+      h.charging = true; h.chargeK = 'lob'; h.chargeMax = LOB_CHARGE;
+      h.fireT = i.held.lob ? (h.lobT0 != null ? G.clock - h.lobT0 : 0) : (h.lobHeld || 0);
+    } else {
       h.charging = false;
       if (act === 'pass') humanPass(p, throwIn); else if (act === 'thru') humanThrough(p, throwIn); else humanLob(p, throwIn);
       if (b.owner === null && b.lastTouch === p) b.after = { h, p, t: AFTERTOUCH_TIME, kx: p.fx, ky: p.fy };
@@ -1103,15 +1101,88 @@ function humanControl(h, p, dt) {
   if (!h.charging) return;
   if (!hasBall) { h.charging = false; return; }
   h.fireT += dt;
+  if (h.chargeK === 'lob') {
+    if (i.held.lob && h.fireT < LOB_CHARGE) return;
+    h.charging = false;
+    humanLob(p, false, clamp(h.fireT / LOB_CHARGE, 0, 1));
+    if (b.owner === null && b.lastTouch === p) b.after = { h, p, t: AFTERTOUCH_TIME, kx: p.fx, ky: p.fy };
+    return;
+  }
   if (i.held.shoot && h.fireT < CHARGE_TIME) return;
   h.charging = false;
   const pw = clamp((h.fireT - TAP_TIME) / (CHARGE_TIME - TAP_TIME), 0, 1);
   // (thrown and crossed PS times as far: faster, and hanging a little longer)
   if (isTaker && sp.type === 'throw') throwBall(p, p.fx, p.fy, (150 + pw * 70) * PS / LOFT, (40 + pw * 40) * LOFT);   // long throw
   else if (isTaker && sp.type === 'corner') kick(p, p.fx, p.fy, (150 + pw * 80) * PS / LOFT, (90 + pw * 70) * LOFT);
+  else if (p.role === 'GK') humanPunt(p, pw);   // the keeper's big kick: from his hands or a goal kick
   else { h.shotT = G.clock + SHOT_WINDUP; h.shotPw = pw; h.shotLow = false; return; }
   if (b.owner === null && b.lastTouch === p) b.after = { h, p, t: AFTERTOUCH_TIME, kx: p.fx, ky: p.fy };
 }
+// the keeper's long kick upfield, as far as the button was held (~25 m to ~65 m), toward a forward that way if
+// there is one about that far off
+function humanPunt(p, pw) {
+  const t = p.team, D = ps(170) + pw * ps(300);
+  let [ux, uy] = [p.fx, p.fy];
+  if (Math.abs(uy) < 0.3) { ux = 0; uy = t.dir; }   // (he can't belt it sideways along his own line)
+  const best = aimMate(p, ux, uy, 0.85, D * 0.65, D * 1.35, (m, d, dot) => dot * 120 - Math.abs(d - D) / PS * 0.5 + (m.role === 'FW' ? 15 : 0));
+  if (best) { const [mx, my] = norm(best.x - p.x, best.y - p.y); [ux, uy] = norm(ux * 0.4 + mx * 0.6, uy * 0.4 + my * 0.6); }
+  [ux, uy] = rot(ux, uy, (1 - p.st.passing / 100) * 0.1 * rand(-1, 1));
+  const d = D * (1 + (1 - p.st.passing / 100) * 0.15 * rand(-1, 1)), vh = loftSpeed(d);
+  kick(p, ux, uy, vh, GRAV * (d / vh) / 2);
+  if (best) notePass(p, best, true);
+}
+// the keeper carrying the ball in his hands can't step out of his box
+function keepInBox(p) {
+  const t = p.team, gy = ownGoalY(t);
+  p.x = clamp(p.x, W / 2 - BOX_W / 2 + 3, W / 2 + BOX_W / 2 - 3);
+  p.y = gy === 0 ? clamp(p.y, 1, BOX_D - 3) : clamp(p.y, L - BOX_D + 3, L - 1);
+}
+
+// Taking a penalty: he waits at the end of his run-up while the stick picks a spot across the goal (and keeps
+// adjusting it during the run-up). Hold shoot for power: soft and low, or harder and higher, and with too much
+// it goes over. Let go and he runs up and strikes it.
+const PEN_CHARGE = 0.7;
+function humanPenalty(h, p, dt) {
+  const sp = G.sp, i = h.inp, t = p.team, b = G.ball, gy = oppGoalY(t);
+  const pk = h.pk || (h.pk = { aim: 0, run: false, pw: 0 });
+  pk.aim += (clamp(i.dx, -1, 1) - pk.aim) * Math.min(1, dt * 10);
+  const [ux, uy] = norm(W / 2 - sp.x, gy - sp.y);
+  if (!pk.run) {
+    p.vx = p.vy = 0; p.fx = ux; p.fy = uy;
+    if (sp.t < 0.6 || cardBusy()) return;
+    if (i.down.shoot) { h.charging = true; h.chargeK = 'pen'; h.chargeMax = PEN_CHARGE; h.fireT = 0; }
+    if (!h.charging) return;
+    h.fireT += dt;
+    if (i.held.shoot && h.fireT < PEN_CHARGE) return;
+    h.charging = false; pk.pw = clamp(h.fireT / PEN_CHARGE, 0, 1); pk.run = true;
+    return;
+  }
+  if (dist(p, b) > 5) { moveTo(p, sp.x - ux * 3, sp.y - uy * 3, 0.75); return; }
+  const tx = W / 2 + pk.aim * (GOAL_W / 2 - 2), pw = pk.pw;
+  let [dx, dy] = norm(tx - b.x, gy - b.y);
+  // a nervy or overhit one wanders: placed in the corner by a poor shooter, it can go wide
+  [dx, dy] = rot(dx, dy, ((1 - p.st.shooting / 100) * 0.06 + Math.max(0, pw - 0.8) * 0.12) * rand(-1, 1));
+  const spd = (200 + pw * 170) * PACE, D = Math.hypot(tx - b.x, gy - b.y);
+  const hgt = 2 + pw * 13 + Math.max(0, pw - 0.85) / 0.15 * 12 + rand(-1.5, 1.5);
+  kick(p, dx, dy, spd, shotVz(hgt, D, spd)); noteShot(p);
+  h.pk = null;
+}
+// Facing one: shuffle along the line with the stick; any kick button dives the way it points (straight: he
+// stands up big in the middle). Go too early and the taker puts it the other way.
+function humanPenKeeper(h, p, dt) {
+  const pen = G.pen, t = p.team, gx = W / 2, gy = ownGoalY(t), i = h.inp;
+  if (G.state === 'play') gkCatch(p);
+  if (pen.dived || G.ball.owner === p) { p.vx *= 0.8; p.vy *= 0.8; return; }
+  const tx = clamp(p.x + i.dx * 30, gx - GOAL_W / 2 + 5, gx + GOAL_W / 2 - 5);
+  moveTo(p, tx, gy + t.dir * 2, 0.3); p.fx = 0; p.fy = t.dir;
+  if (G.state === 'setpiece' && (G.sp.t < 0.8 || cardBusy())) return;
+  if (!KICKS.some(k => i.down[k])) return;
+  pen.dived = true;
+  const dir = Math.abs(i.dx) > 0.3 ? Math.sign(i.dx) : 0;
+  if (dir) { Object.assign(p, { state: 'dive', stateT: 0.55, vx: dir * (130 + p.st.keeping * 0.4), vy: 0, fx: dir, fy: 0 }); emit('dive'); }
+  else { p.jump = 0.4; p.vx = p.vy = 0; }
+}
+
 // A normal shot is struck to arrive at mid height (about half the goal), rising with power until full power
 // flies over the bar. A double-tapped one is driven low and skims along the ground.
 function humanShot(h, p, pw, low) {
@@ -1175,23 +1246,34 @@ function humanThrough(p, throwIn) {
   notePass(p, best, false);
 }
 
-// lob / cross: in the air to a team-mate; from out wide near goal it looks for heads in the box
-function humanLob(p, throwIn) {
+// lob / cross: in the air, as far as the button was held (pw 0-1: a chip of ~5 m up to ~45 m). It goes where
+// he's facing, bent a little toward a team-mate who's about that far away that way (from out wide near goal,
+// toward heads in the box). Too long and it's nobody's: that's on you. Throw-ins still pick a man out.
+function humanLob(p, throwIn, pw) {
   const t = p.team, gy = oppGoalY(t), wide = Math.abs(p.x - W / 2) > W * 0.25 && Math.abs(gy - p.y) < ps(200);
-  const best = aimMate(p, p.fx, p.fy, G.diff.passCone - 0.25, ps(40), ps(330), (m, d, dot) => {
+  if (throwIn) {
+    const best = aimMate(p, p.fx, p.fy, G.diff.passCone - 0.25, ps(40), ps(330), (m, d, dot) => dot * 120 - Math.abs(d / PS - 140) * 0.15);
+    const tx = best ? best.x + best.vx * 0.5 : p.x + p.fx * ps(150), ty = best ? best.y + best.vy * 0.5 : p.y + p.fy * ps(150);
+    const d = Math.hypot(tx - p.x, ty - p.y), [ux, uy] = norm(tx - p.x, ty - p.y);
+    throwBall(p, ux, uy, clamp(d / PS * 1.05 + 20, 100, 220) * PACE, 45); if (best) G.ball.target = best;
+    return;
+  }
+  const D = ps(45) + pw * ps(365);
+  let [ux, uy] = [p.fx, p.fy];
+  const best = aimMate(p, ux, uy, Math.max(0.82, G.diff.passCone), D * 0.6, D * 1.4, (m, d, dot) => {
     const inBox = Math.abs(m.x - W / 2) < BOX_W / 2 && Math.abs(gy - m.y) < BOX_D + ps(20);
-    return dot * 120 - Math.abs(d / PS - 140) * 0.15 + (wide && inBox ? 60 : 0);
+    return dot * 120 - Math.abs(d - D) / PS * 0.6 + (wide && inBox ? 40 : 0);
   });
-  let tx, ty;
-  if (best) { tx = best.x + best.vx * 0.5; ty = best.y + best.vy * 0.5; }
-  else if (wide && p.fy * t.dir > -0.2) { tx = W / 2; ty = gy - t.dir * ps(60); }   // nobody there: whip it toward the penalty spot
-  else { tx = p.x + p.fx * ps(150); ty = p.y + p.fy * ps(150); }
-  const d = Math.hypot(tx - p.x, ty - p.y), [ux, uy] = norm(tx - p.x, ty - p.y);
-  if (throwIn) { throwBall(p, ux, uy, clamp(d / PS * 1.05 + 20, 100, 220) * PACE, 45); if (best) G.ball.target = best; return; }
-  const vh = loftSpeed(d);
+  if (best) {   // bend it toward him (where he'll be when it comes down), but the distance stays the button's
+    const T = D / loftSpeed(D), [mx, my] = norm(best.x + best.vx * T * 0.8 - p.x, best.y + best.vy * T * 0.8 - p.y);
+    [ux, uy] = norm(ux * 0.35 + mx * 0.65, uy * 0.35 + my * 0.65);
+  }
+  const miss = 1 - p.st.passing / 100;   // a poor passer's lob wanders, in line and in length
+  [ux, uy] = rot(ux, uy, miss * 0.08 * rand(-1, 1));
+  const d = D * (1 + miss * 0.12 * rand(-1, 1)), vh = loftSpeed(d);
   kick(p, ux, uy, vh, GRAV * (d / vh) / 2);
   if (best) notePass(p, best, true);
-  if (wide && Math.abs(gy - ty) < ps(130)) ST(t, 'crosses');
+  if (wide && Math.abs(gy - (p.y + uy * d)) < ps(130)) ST(t, 'crosses');
 }
 
 // standing tackle: a quick poke at the ball. Clean from the front or side, a foul through the back, beaten if it misses
@@ -1216,32 +1298,34 @@ function standTackle(h, p) {
   } else { p.stun = 0.4; b.stealCD = Math.max(b.stealCD, 0.4); }   // he's skipped past
 }
 
-// L1: hand control to the best-placed team-mate. Pressing again straight away moves on to the next one.
+// L1: control goes to the team-mate nearest the ball, or to the second nearest if he's the one already selected
+// (so pressing again flips between the two). Where a loose ball is heading counts, not where it is now.
 function manualSwitch(h) {
-  const t = h.team, b = G.ball, [ux, uy] = norm(W / 2 - b.x, ownGoalY(t) - b.y);
-  if (G.clock - (h.swT || -9) > 1.2) h.swSkip = new Set();
-  h.swSkip.add(h.player);
-  let best = null, bd = 1e9;
-  for (const q of t.players) {
-    if (q.role === 'GK' || q.state === 'down' || h.swSkip.has(q)) continue;
-    const d = Math.hypot(q.x - b.x, q.y - b.y) + (((q.x - b.x) * ux + (q.y - b.y) * uy) < -5 ? 30 : 0);   // behind the ball counts for less
-    if (d < bd) { bd = d; best = q; }
-  }
-  if (!best) { h.swSkip = new Set(); return; }
-  h.player = best; h.charging = false; h.queue = null; h.swT = G.clock; h.lockT = G.clock + 1.5;
+  const t = h.team, b = G.ball, pt = b.owner ? b : predictBall(0.3);
+  const near = t.players.filter(q => q.role !== 'GK' && q.state !== 'down')
+    .sort((a, c) => Math.hypot(a.x - pt.x, a.y - pt.y) - Math.hypot(c.x - pt.x, c.y - pt.y));
+  const best = near[0] === h.player ? near[1] : near[0];
+  if (!best) return;
+  h.player = best; h.charging = false; h.queue = null; h.lockT = G.clock + 1.5;
 }
 
 function updateControl(h) {
   const b = G.ball, t = h.team;
-  if (G.state === 'setpiece' && G.sp.team === t && G.sp.taker.role !== 'GK') { h.player = G.sp.taker; return; }
-  if (b.owner && b.owner.team === t) { if (b.owner.role !== 'GK') h.player = b.owner; return; }
+  // facing a penalty: the keeper is yours (shuffle along the line, dive when you choose)
+  if (G.pen && G.pen.gk.team === t && G.pen.gk.state !== 'down' && (G.state === 'setpiece' || (G.state === 'play' && !(b.owner && b.owner !== G.pen.gk)))) { h.player = G.pen.gk; return; }
+  // every set piece of ours is taken by you, the keeper's goal kicks and free kicks included; so is the ball
+  // whenever one of ours has it, the keeper with it in his hands too
+  if (G.state === 'setpiece' && G.sp.team === t) { h.player = G.sp.taker; return; }
+  if (b.owner && b.owner.team === t) { h.player = b.owner; return; }
   if (h.player && h.player.state === 'slide') return;
   if (!b.owner && b.target && b.target.team === t && b.target.state === 'ok') {
     if (h.player !== b.target) { h.player = b.target; h.charging = false; }
     return;
   }
   if (h.inp.down.sw && G.state !== 'goal') { manualSwitch(h); return; }
-  if (G.clock < h.lockT && h.player && h.player.state !== 'down') return;   // just switched by hand: no auto-switch for a moment
+  // just after our keeper has parried it, control jumps straight to whoever can get to the rebound first
+  const urgent = G.clock < (h.urgentT || 0);
+  if (!urgent && G.clock < h.lockT && h.player && h.player.state !== 'down' && h.player.role !== 'GK') return;   // just switched by hand: no auto-switch for a moment
   let pt = b.owner ? { x: b.x, y: b.y } : predictBall(0.35), cost;
   if (b.owner && G.diff.smartSwitch) {
     const [ux, uy] = norm(W / 2 - b.x, ownGoalY(t) - b.y);
@@ -1251,8 +1335,8 @@ function updateControl(h) {
   } else cost = p => Math.hypot(p.x - pt.x, p.y - pt.y) + (p.state === 'down' ? 40 : 0);
   let best = null, bd = 1e9;
   for (const p of t.players) { if (p.role === 'GK') continue; const d = cost(p); if (d < bd) { bd = d; best = p; } }
-  if (!h.player) { h.player = best; return; }
-  if (best !== h.player && bd < cost(h.player) * 0.8 - 2) { h.player = best; h.charging = false; }
+  if (!h.player || h.player.role === 'GK') { h.player = best; h.charging = false; return; }   // (the keeper has let go of it)
+  if (best !== h.player && (urgent || bd < cost(h.player) * 0.8 - 2)) { h.player = best; h.charging = false; }
 }
 
 function computeRoles() {
@@ -1310,6 +1394,7 @@ function computeRoles() {
 
 function ai(p, dt) {
   const b = G.ball, t = p.team, st = G.state;
+  if (p.lagT > 0) { p.lagT -= dt; if (st === 'play') return; }   // still reading a rebound: carries on as he was
   if (G.cardShow && G.cardShow.p === p) { walkTo(p, p.x, p.y, 0); faceBall(p); return; }   // stands there to be booked
   if (st === 'goal' && G.stateT < 2.6) {
     // scorer wheels away toward the corner flag, team-mates pile in; the other side trudge back
@@ -1352,7 +1437,7 @@ function ai(p, dt) {
       if (!t.engaged) {   // not in our pressing zone: jockey goal-side and show him wide, no lunging
         moveTo(p, o.x + o.vx * 0.3 + ux * 26, o.y + o.vy * 0.3 + uy * 26, s.contain); return;
       }
-      moveTo(p, o.x + o.vx * 0.2 + ux * 3, o.y + o.vy * 0.2 + uy * 3, (vsHuman(t) ? G.diff.cpuPress : 1) * s.pressSpeed * fatigue(t, p));
+      moveTo(p, o.x + o.vx * 0.2 + ux * 3, o.y + o.vy * 0.2 + uy * 3, (vsHuman(t) ? G.diff.cpuPress : 1) * fatigue(t, p));
       const d = dist(p, b);
       if (o.role !== 'GK' && d > 6 && d < 13 && (p.fx * (b.x - p.x) + p.fy * (b.y - p.y)) / d > 0.85 &&
           Math.random() < dt * 0.8 * p.st.tackling / 100 * s.tackle * (vsHuman(t) ? G.diff.cpuSlide : 1) * (inOwnBox(t, p.x, p.y) ? 0.35 : 1)) startSlide(p);
@@ -1367,12 +1452,12 @@ function ai(p, dt) {
   const pi = t.press.indexOf(p);
   if (pi === 0) {   // second man: double up when swarming, otherwise cover goal-side
     const [ux, uy] = norm(W / 2 - b.x, ownGoalY(t) - b.y), r = t.press.length > 1 ? 12 : 28;
-    moveTo(p, b.x + ux * r, b.y + uy * r, 0.9 * s.pressSpeed * fatigue(t, p)); return;
+    moveTo(p, b.x + ux * r, b.y + uy * r, 0.9 * fatigue(t, p)); return;
   }
   if (pi > 0 && b.owner) {   // the rest cut off the carrier's nearest outlets
     const outs = b.owner.team.players.filter(o => o !== b.owner && o.role !== 'GK').sort((a, c) => dist(a, b) - dist(c, b));
     const o = outs[(pi - 1) % Math.max(1, outs.length)];
-    if (o) { moveTo(p, b.x + (o.x - b.x) * 0.55, b.y + (o.y - b.y) * 0.55, 0.95 * s.pressSpeed * fatigue(t, p)); return; }
+    if (o) { moveTo(p, b.x + (o.x - b.x) * 0.55, b.y + (o.y - b.y) * 0.55, 0.95 * fatigue(t, p)); return; }
   }
   if (t.crowd.includes(p) && t.landing) {
     const k = t.crowd.indexOf(p), a = k * 2.4 + 0.8;
@@ -1462,7 +1547,7 @@ function gkAI(p, dt) {
     if (st === 'play' && pen.kicked && !pen.dived) {   // he has to guess: the better the keeper, the more often he's right
       pen.dived = true;
       const tl = Math.abs((p.y - b.y) / (b.vy || 1)), side = Math.sign(b.x + b.vx * tl - gx) || 1;
-      const dir = Math.random() < 0.3 + p.st.keeping / 400 ? side : Math.random() < 0.8 ? -side : 0;
+      const dir = Math.random() < 0.26 + p.st.keeping / 500 ? side : Math.random() < 0.8 ? -side : 0;
       if (dir) { Object.assign(p, { state: 'dive', stateT: 0.55, vx: dir * (130 + p.st.keeping * 0.4), vy: 0, fx: dir, fy: 0 }); emit('dive'); }
       return;
     }
@@ -1481,16 +1566,20 @@ function gkAI(p, dt) {
     if (tl > 0 && tl < 1.0) {
       const px = b.x + b.vx * tl;
       if (Math.abs(px - gx) < GOAL_W / 2 + 14) {
-        if (!p.threat) { p.threat = true; p.reactT = rand(0.04, 0.16) * (1.4 - p.st.keeping / 100); }
+        if (!p.threat) {   // reads it: late now and then, and now and then he reads it wrong
+          p.threat = true; p.reactT = gkReaction(p);
+          p.aimErr = Math.random() < gkSlip(p) * 0.15 ? rand(10, 20) * (Math.random() < 0.5 ? -1 : 1) : rand(-2, 2);
+        }
         p.reactT -= dt;
         if (p.reactT > 0) { p.vx *= 0.8; p.vy *= 0.8; return; }
-        const dx = px - p.x;
-        if (Math.abs(dx) > 7 && tl < 0.38) {
-          const sp = clamp(Math.abs(dx) / Math.max(tl, 0.12), 60, 150 + p.st.keeping * 0.4);
+        const dx = px + p.aimErr - p.x;
+        if (Math.abs(dx) > 6 && tl < 0.4) {
+          const sp = clamp(Math.abs(dx) / Math.max(tl, 0.1), 50, gkDiveSpeed(p));
+          p.diveEff = clamp(Math.abs(dx) / (gkDiveSpeed(p) * 0.25 + 8.5 + gkQ(p) * 2), 0, 1);   // how far across he has to throw himself
           Object.assign(p, { state: 'dive', stateT: 0.5, vx: Math.sign(dx) * sp, vy: 0, fx: Math.sign(dx), fy: 0 });
           emit('dive'); return;
         }
-        moveTo(p, px, p.y, 1); return;
+        moveTo(p, px + p.aimErr, p.y, 1); return;
       }
     }
   }
@@ -1507,30 +1596,72 @@ function gkAI(p, dt) {
   moveTo(p, tx, ty, 0.85);
 }
 
+// ---------- goalkeeping ----------
+// keeping is his shot-stopping today (his form swings by match, more for an inconsistent keeper); consistency
+// sets how often he has a bad moment. A shot is a race: he reacts (late, now and then), dives as fast as his
+// spring allows (the wrong way, now and then) and has to get a hand within reach of it. If he does, how hard
+// the save is (pace, a full stretch, the top corner) decides whether he holds it, keeps it out or is beaten.
+const gkQ = p => clamp(p.st.keeping * (p.gkForm || 1), 10, 99) / 100;
+const gkSlip = p => (100 - (p.st.consistency == null ? 50 : p.st.consistency)) / 100;
+const gkReach = p => (p.state === 'dive' ? 8.5 + gkQ(p) * 2 : 6.5);
+const gkDiveSpeed = p => 80 + gkQ(p) * 45;
+function gkReaction(p) {
+  let r = (0.155 - gkQ(p) * 0.07) * rand(0.8, 1.25);
+  if (Math.random() < gkSlip(p) * 0.3) r += rand(0.06, 0.16);   // unsighted, or caught flat-footed
+  return r;
+}
 function gkCatch(p) {
   const b = G.ball, t = p.team;
   if (b.owner || G.state !== 'play' || p.missCD > 0 || b.noTouchP === p || !inOwnBox(t, p.x, p.y)) return;
-  const dv = p.state === 'dive';
-  if (b.z > (dv ? 24 : 28) || dist(p, b) > (dv ? 14 : 9)) return;
-  const spd = Math.hypot(b.vx, b.vy);
-  const wx = G.weather, pc = clamp(p.st.keeping / 100 * (1.4 - spd / (320 * PACE)) * wx.hands, 0.12, 0.97);
+  const dv = p.state === 'dive', reach = gkReach(p), d = dist(p, b);
+  if (b.z > (dv ? 24 : 28) || d > reach) return;
+  const spd = Math.hypot(b.vx, b.vy), q = gkQ(p), slip = gkSlip(p), wx = G.weather;
+  const hold = () => { Object.assign(b, { owner: p, lastTouch: p, after: null, vx: 0, vy: 0, vz: 0, z: 0, target: null }); p.holdT = 0; emit('catch'); G.offside = null; };
+  if (spd < 70 * PACE) {   // a routine one: gathered, bar the very odd howler that squirms under him
+    if (Math.random() < slip * 0.03 + wx.wet * 0.02) { gkSpill(p, true); return; }
+    hold(); return;
+  }
+  // the stretch: how far from him the ball's line goes by (not where it is this instant, at the edge of his reach)
+  const pass = spd > 1 ? Math.abs((p.x - b.x) * b.vy - (p.y - b.y) * b.vx) / spd : d;
+  // (waist height is the easy one; getting down to a low one at full stretch, or up to the top corner, isn't)
+  const height = dv ? (b.z > 18 ? 0.3 : b.z > 14 ? 0.15 : b.z < 3.5 ? 0.2 : 0) : b.z > 20 ? 0.15 : 0;
+  // (a dive across to the corner is a stretch even when he gets there: it's how far he had to go)
+  const stretch = Math.max(Math.min(1, pass / reach), dv ? p.diveEff || 0 : 0);
+  const hard = 0.5 * spd / (320 * PACE) + 0.7 * Math.pow(stretch, 1.5) + height;
+  const qq = 0.52 + 0.5 * q;   // (a 70 keeper isn't hopeless next to a 90 one)
+  const pHold = clamp(qq * (1.45 - hard) * wx.hands, 0.03, 0.95), pSave = clamp(qq * (1.75 - hard), 0.08, 0.97);
   const r = Math.random();
-  if (spd < 70 * PACE || r < pc) {
-    Object.assign(b, { owner: p, lastTouch: p, after: null, vx: 0, vy: 0, vz: 0, z: 0, target: null });
-    p.holdT = 0; emit('catch');
-    G.offside = null;
-  } else if (wx.wet > 0.3 && r < pc + (1 - pc) * 0.4 * wx.wet) {
-    // a wet ball squirms out of his gloves: loose at his feet, or now and then on under him toward the line
-    const under = Math.random() < 0.12 * wx.wet;
-    Object.assign(b, { vx: under ? b.vx * 0.15 : rand(-45, 45), vy: under ? b.vy * 0.15 : t.dir * rand(15, 45), vz: rand(6, 18),
-      lastTouch: p, noTouchP: p, noTouchT: 0.45, after: null, spin: 0, target: null });
-    p.missCD = 0.7; emit('save'); emit('spill', p);
-  } else if (r < pc + (1 - pc) * 0.65) {
-    const side = Math.random() < 0.5 ? -1 : 1;
-    Object.assign(b, { vx: side * rand(60, 120) + b.vx * 0.15, vy: t.dir * rand(30, 90), vz: rand(20, 70),
-      lastTouch: p, noTouchP: p, noTouchT: 0.5, after: null, spin: 0, target: null });
-    p.missCD = 0.6; emit('save');
-  } else p.missCD = 0.6;
+  if (r < pHold) {
+    if (Math.random() < slip * 0.15 + (wx.wet > 0.3 ? 0.3 * wx.wet : 0)) { gkSpill(p, Math.random() < 0.1 + slip * 0.15); return; }   // fumbled
+    hold();
+  } else if (r < pSave) gkParry(p, q);
+  else p.missCD = 0.6;   // beaten
+}
+// it's gone through his hands: loose at his feet, or (under) on past him toward the line
+function gkSpill(p, under) {
+  const b = G.ball, t = p.team;
+  Object.assign(b, { vx: under ? b.vx * 0.18 : rand(-45, 45), vy: under ? b.vy * 0.18 : t.dir * rand(15, 45), vz: rand(6, 18),
+    lastTouch: p, noTouchP: p, noTouchT: 0.45, after: null, spin: 0, target: null });
+  p.missCD = 0.7; emit('save'); emit('spill', p); rebound(t);
+}
+// Kept out but not held. A good keeper pushes it away from danger: round the post or over the bar for a corner,
+// or out wide; a poor one palms it back out in front of goal.
+function gkParry(p, q) {
+  const b = G.ball, t = p.team, gx = W / 2, side = Math.sign(b.x - gx) || (Math.random() < 0.5 ? -1 : 1);
+  let vx, vy, vz;
+  if (Math.random() < 0.2 + q * 0.6) {
+    if (b.z > GOAL_H * 0.6) { vx = b.vx * 0.3; vy = -t.dir * rand(40, 70); vz = rand(70, 110); }                 // tipped over
+    else if (Math.abs(b.x - gx) > GOAL_W * 0.28) { vx = side * rand(80, 130); vy = -t.dir * rand(20, 50); vz = rand(10, 40); }   // round the post
+    else { vx = side * rand(110, 160); vy = t.dir * rand(5, 30); vz = rand(15, 45); }                            // out wide
+  } else { vx = side * rand(30, 90) + b.vx * 0.15; vy = t.dir * rand(40, 90); vz = rand(15, 60); }               // back out into the box
+  Object.assign(b, { vx, vy, vz, lastTouch: p, noTouchP: p, noTouchT: 0.5, after: null, spin: 0, target: null });
+  p.missCD = 0.6; emit('save'); rebound(t);
+}
+// A rebound: nobody on the pitch saw it coming. Every CPU outfielder takes a moment to read it (less for a sharp
+// decision-maker), and a human defending gets control of whoever is best placed for it, straight away.
+function rebound(t) {
+  for (const tm of G.teams) for (const q of tm.players) if (q.role !== 'GK') q.lagT = rand(0.08, 0.3) * (1.4 - q.st.decisions / 100);
+  if (t.human) t.human.urgentT = G.clock + 0.8;
 }
 
 // ---------- contacts ----------
@@ -1573,7 +1704,7 @@ function steals(dt) {
   const o = b.owner, drib = dribScore(o);
   for (const q of o.team.opp.players) {
     if (q.state !== 'ok' || q.stun > 0 || dist(q, b) > 7) continue;
-    const m = (o.team.human ? G.diff.stealVsHuman : 1) * (q.team.human ? G.diff.humanSteal : 1) * sty(q.team).tackle;
+    const m = (o.team.human ? G.diff.stealVsHuman : 1) * (q.team.human ? G.diff.humanSteal : 1);
     if (Math.random() < dt * 1.5 * (q.st.tackling / 70) * (70 / drib) * strengthEdge(q, o) * m) {
       const [mx, my] = Math.hypot(o.vx, o.vy) > 10 ? norm(o.vx, o.vy) : [o.fx, o.fy];
       if (((o.x - q.x) * mx + (o.y - q.y) * my) / (dist(o, q) || 1) > 0.5 && Math.random() < 0.55 * sty(q.team).tackle) {
@@ -1613,12 +1744,14 @@ function contact() {
     const spd = Math.hypot(b.vx, b.vy);
     if (spd > 270 * PACE * G.weather.touch && !(best.team.human && G.diff.cleanTouch) && Math.random() > best.st.passing / 140) {
       [b.vx, b.vy] = rot(b.vx * -0.25, b.vy * -0.25, rand(-1, 1));
+      offsideSnapshot(best);   // (it bounced off him: a touch, so offside is judged afresh from here)
       Object.assign(b, { vz: rand(10, 40), lastTouch: best, noTouchP: best, noTouchT: 0.3, after: null, target: null });
       emit('kick', 80); return;
     }
     if (G.weather.wet > 0.3 && spd > 120 * PACE && Math.random() < 0.2 * G.weather.wet * (1.5 - best.st.dribbling / 100) * (1 + (best.wade || 0) * 2)) {
       // it skids off the wet surface and runs away from him
       const [ux, uy] = norm(b.vx, b.vy);
+      offsideSnapshot(best);
       Object.assign(b, { vx: ux * spd * 0.45 + rand(-20, 20), vy: uy * spd * 0.45 + rand(-20, 20), vz: 0,
         lastTouch: best, noTouchP: best, noTouchT: 0.3, after: null, target: null, passer: null });
       ST(best.team, 'skids'); emit('kick', 60); return;
@@ -1637,15 +1770,13 @@ function contact() {
       if (m) { [dx, dy] = norm(m.x - best.x, m.y - best.y); hSpd = clamp(dist(m, best) / PS * 1.1 + 50, 90, 190) * PACE; }
       else if (best._headK === 'pass') hSpd = 130 * PACE;
       else [dx, dy] = rot(dx, dy, (1 - best.st.heading / 100) * 0.12 * rand(-1, 1));
-    } else { [dx, dy] = aiHeaderDir(best); [dx, dy] = rot(dx, dy, ((sty(best.team).headErr - 1) * 0.3 + (1 - best.st.heading / 100) * 0.25) * rand(-1, 1)); }
-    const hs = sty(best.team), atGoal = Math.hypot(W / 2 - best.x, oppGoalY(best.team) - best.y) < ps(140);
-    kick(best, dx, dy, hSpd * hs.headPow * (0.83 + best.st.heading * 0.0025), rand(25, 50));
+    } else { [dx, dy] = aiHeaderDir(best); [dx, dy] = rot(dx, dy, (1 - best.st.heading / 100) * 0.25 * rand(-1, 1)); }
+    const atGoal = Math.hypot(W / 2 - best.x, oppGoalY(best.team) - best.y) < ps(140);
+    kick(best, dx, dy, hSpd * (0.83 + best.st.heading * 0.0025), rand(25, 50));
     best._headK = null;
     best.headCD = 0.6; best.jump = 0.25; emit('header');
     ST(best.team, 'headers');
     if (atGoal && dy * best.team.dir > 0.5) ST(best.team, 'headShots');
-    // direct play gets going when it starts winning the headers up the pitch
-    if (toLocal(best.team, best.x, best.y).fy > 0.5) sigEvent(best.team, 'header');
   }
 }
 
@@ -1655,9 +1786,7 @@ function received(m, from) {
   ST(t, 'comp'); t.chain++;
   if (m._passTo === from && G.clock - m._passT < 2.5) {
     ST(t, 'oneTwos');
-    if (s.oneTwo > 1) { m.boostT = 1.1; m.boost = s.oneTwo; }
   }
-  if (t.chain === 8) sigEvent(t, 'chain');
 }
 // the ball has changed hands: this is where counter-presses and counter-attacks start
 function turnover(w, who) {
@@ -1666,15 +1795,9 @@ function turnover(w, who) {
   if (now - w.lostT < 5) ST(w, 'cpWins');
   l.lostT = now; l.chain = 0; w.chain = 0; l.counterT = 0;
   w.progT = now; w.progFy = fy;
-  if (fy > 0.66 && who.role !== 'GK') { ST(w, 'hiTurn'); sigEvent(w, 'press'); }
+  if (fy > 0.66 && who.role !== 'GK') ST(w, 'hiTurn');
   if (s.counter && fy < s.counterZone) {
     w.counterT = now + s.counter; ST(w, 'counters');
-    if (s.counterBoost > 1) {   // the break: forwards and the nearest runners go flat out
-      const runners = w.players.filter(q => q.role === 'FW').concat(
-        w.players.filter(q => q.role === 'MF').sort((a, c) => dist(a, b) - dist(c, b)).slice(0, 2));
-      for (const q of runners) { q.boostT = s.counter * 0.5; q.boost = s.counterBoost; }
-      if (now - w.labelT > 15) { w.labelT = now; emit('label', 'COUNTER!'); }
-    }
   }
 }
 
@@ -1694,7 +1817,7 @@ function separate() {
 }
 
 function updatePlayer(p, dt) {
-  p.stun = Math.max(0, p.stun - dt); p.headCD -= dt; p.missCD -= dt; p.boostT -= dt;
+  p.stun = Math.max(0, p.stun - dt); p.headCD -= dt; p.missCD -= dt;
   p.jump = Math.max(0, p.jump - dt); p.kickAnim = Math.max(0, p.kickAnim - dt);
   const wx = G.weather;
   if (wx.patches.length) { surfaceAt(p.x, p.y); p.bog = SURF_W * 0.3 + SURF_M * 0.18; p.wade = SURF_W; p.mud = SURF_M; }   // wading slows him
@@ -1737,7 +1860,7 @@ function traction(p, ovx, ovy, dt) {
   if (turn < 0.7) return;
   const balance = 1.5 - (p.st.dribbling * 0.6 + p.st.strength * 0.4) / 100;   // the nimble and the strong keep their feet
   if (Math.random() > wx.slip * (turn - 0.6) * balance * bad * dt) return;
-  p.state = 'down'; p.stateT = 0.75; p.vx = ovx * 0.7; p.vy = ovy * 0.7; p.boostT = 0;
+  p.state = 'down'; p.stateT = 0.75; p.vx = ovx * 0.7; p.vy = ovy * 0.7;
   if (b.owner === p) Object.assign(b, { owner: null, vx: ovx * 0.9, vy: ovy * 0.9, vz: 0, lastTouch: p, noTouchP: p, noTouchT: 0.35, target: null, after: null });
   ST(p.team, 'slips');
   emit('slip', p);
@@ -1923,10 +2046,13 @@ function secondLast(t) {
 }
 // in the opponents' half, and beyond both the ball and the second-last opponent (level is onside)
 const inOffsidePos = (q, line, ballD) => (q.y - L / 2) * q.team.dir > 0 && q.y * q.team.dir > Math.max(line, ballD) + 1;
+// Judged the moment a team-mate plays or touches the ball: who's in an offside position then is remembered (with
+// where the line was, for the picture shown when it's given) until someone else touches it.
 function offsideSnapshot(p) {
   const t = p.team, line = secondLast(t), bd = G.ball.y * t.dir, set = new Map();
   for (const q of t.players) if (q !== p && q.role !== 'GK' && inOffsidePos(q, line, bd)) set.set(q, { x: q.x, y: q.y });
-  G.offside = set.size ? { team: t, set, from: p, pass: !!G._passing } : null;
+  G.offside = set.size ? { team: t, set, from: p, pass: !!G._passing, t: G.clock, lineY: line * t.dir, ballY: G.ball.y,
+    lineMan: t.opp.players.slice().sort((a, c) => c.y * t.dir - a.y * t.dir)[1] || null } : null;
 }
 // a player who was offside when it was played gets involved: flag up
 function offsideTouch(q) {
@@ -1935,7 +2061,7 @@ function offsideTouch(q) {
   const at = o.set.get(q);
   ST(q.team, 'offsides'); ST(q.team, o.pass ? 'offPass' : o.from.role === 'GK' ? 'offGK' : 'offLoose');
   callStop('offside', q.team.opp, at.x, at.y, null, null);
-  emit('offside', { x: at.x, y: at.y, team: q.team });
+  emit('offside', { x: at.x, y: at.y, team: q.team, p: q, from: o.from, t0: o.t, lineY: o.lineY, ballY: o.ballY, lineMan: o.lineMan });
   return true;
 }
 function foulCommitted(off, vic, how) {
@@ -1980,7 +2106,7 @@ function restartFoul() {
   if (f.kind === 'penalty') {
     const taker = T.players.filter(q => q.role !== 'GK').sort((a, c) => c.st.shooting - a.st.shooting)[0];
     startSetPiece('penalty', T, f.x, f.y, taker, 0, T.dir);
-    G.pen = { gk: T.opp.players[0], taker, kicked: 0, dived: false };
+    G.pen = { gk: T.opp.players[0], taker, kicked: 0, dived: false, spot: { x: f.x, y: f.y } };
     return;
   }
   const taker = inOwnBox(T, f.x, f.y) ? T.players[0] : null;
@@ -2241,5 +2367,6 @@ root.Sim = {
   WEATHER, WEATHER_KINDS, pickWeather,
   surface(x, y) { surfaceAt(x, y); return [SURF_W, SURF_M]; },   // water and mud underfoot, for the renderer
   rules: { callStop, sendOff },   // test hooks (headless benchmark / screenshots)
+  test: { humanShot, cpuShoot, kick, offsideSnapshot, inOffsidePos, secondLast },
 };
 })(typeof window !== 'undefined' ? window : globalThis);

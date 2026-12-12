@@ -14,14 +14,14 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 | Move | left stick / d-pad | left stick / d-pad | IJKL (or arrows) |
 | Pass (low) | ✕ | A | S |
 | Through ball | △ | Y | W |
-| Lob pass / cross | □ | X | A |
+| Lob / long ball / cross (hold for distance) | □ | X | A |
 | Shoot (hold for power, double tap = low) | ○ | B | D |
 | Sprint | R2 | RT | Left Shift / Space |
 | **Defending** | | | |
 | Jockey (hold) | ✕ | A | S |
 | Standing tackle | ○ | B | D |
 | Slide tackle | □ | X | A |
-| Switch player | L1 | LB | Q |
+| Switch to the man nearest the ball (again: the next nearest) | L1 | LB | Q |
 | Team-mate presses too (hold) | R1 | RB | E |
 | Keeper rushes out (hold) | △ | Y | W |
 | Pause / quit (when paused) | Options / Share | Start / Back | Esc / Q |
@@ -31,7 +31,10 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - **Shooting:** a normal shot goes in at about mid height and rises with power; hold too long and it flies over the bar. Double tap for a low drive along the ground.
 - **Sprint** runs down the bar over your player. Once it's empty you jog until it has partly refilled.
 - **Aftertouch:** for half a second after any kick, push sideways to bend the ball, back to lift it (chips, crosses), or forward to keep it low.
-- Control still switches automatically to the team-mate nearest the ball. After a manual switch it waits a moment. Press L1 again to move on to the next man.
+- **Long balls:** the longer you hold □/X, the further it goes, from a little chip (~5 m) to about 45 m. It goes the way you're facing, bent a little toward a team-mate who's about that far away that way. Overhit it and it's nobody's ball. Throw-ins still pick a man out.
+- **Switching:** L1 goes to the team-mate nearest the ball, or to the second nearest if you already have the nearest (so pressing again flips between the two). Control still switches automatically too; after a manual switch it waits a moment. When your keeper parries one, control jumps straight to whoever can get to the rebound first.
+- **Your keeper:** when he has the ball in his hands he's yours. Walk him round his box, ✕ rolls or throws it to a team-mate, △ throws it into space for a runner, □ is a long ball (hold for distance) and ○ is a big kick upfield (hold for distance). After six seconds he lets it go himself. Goal kicks and his free kicks are yours to take the same way.
+- **Penalties:** taking one, the stick picks the spot across the goal (a marker on the goal shows where, at the height the power would put it). Hold ○ for power, then let go and he runs up and strikes it. Soft is low and placed, harder is higher, and too much goes over. Facing one, you're the keeper: shuffle along the line with the stick and dive with any kick button (straight up stays big in the middle). Go too early and the taker will put it the other way.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
 - Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
@@ -47,14 +50,14 @@ Each team has a `style` in `teams.js`, and the AI plays it for both CPU teams an
 
 | Style | Plays like | Weak to |
 |---|---|---|
-| `positional` | Short passes, wingers on the touchline, swarms the ball for 5 s after losing it, high line. A one-two gives a burst of pace. | Balls over the top |
+| `positional` | Short passes, wingers on the touchline, swarms the ball for 5 s after losing it, high line. | Balls over the top |
 | `gegenpress` | Everyone near the ball charges it the moment it's lost, then straight forward and shoot fast. Narrow and high. | Fades as each half goes on |
-| `lowblock` | Two deep, narrow lines and two forwards kept up. Presses only near its box, then goes long and sprints ("COUNTER!"). | Concedes possession and long shots |
-| `direct` | Long balls to the forwards, team-mates crowd the knock-down, shoots from anywhere, centre-backs go up for corners. Harder, wilder headers and long shots. | Gives the ball away constantly |
+| `lowblock` | Two deep, narrow lines and two forwards kept up. Presses only near its box, then counter-attacks: straight forward, long to a forward. | Concedes possession and long shots |
+| `direct` | Long balls to the forwards, team-mates crowd the knock-down, shoots from anywhere, centre-backs go up for corners. | Gives the ball away constantly |
 | `manmark` | Everyone follows his man anywhere, defenders bomb on, lots of tackles. | Beat your man and there's no cover |
-| `flair` | Crowds the ball, dribbles and skill moves, sudden switches to the one man left wide. Tricks work more often but fail badly. | The empty far side |
+| `flair` | Crowds the ball, dribbles and skill moves, sudden switches to the one man left wide. | The empty far side |
 
-Every style is the same set of knobs (line height, pressing zone and counter-press, pass preferences, width, tempo, risk, transitions) with different values: see `STYLES` in `sim.js`. A possession clock forces a risky ball when a team goes nowhere for too long. When a team keeps pulling off its signature move (a long passing move, high turnovers, counter-attack shots, aerial wins, tricks), it goes *hot* for a few seconds and its traits are exaggerated ("ATB TIKI-TAKA!").
+Every style is the same set of knobs (line height, pressing zone and counter-press, pass preferences, width, tempo, risk, transitions) with different values: see `STYLES` in `sim.js`. A possession clock forces a risky ball when a team goes nowhere for too long. A style only changes what the team chooses to do: nobody runs faster, shoots harder or wins tricks more often because of it. How well they do it is down to the players' stats, and each style's squad leans toward the kind of players it needs.
 
 ## Files
 - `sim.js`: match simulation (physics, rules, AI). No DOM code, so it runs headless.
@@ -75,13 +78,16 @@ Pick it in the menu, or leave it on Random (rainy-season odds: sunny 30%, overca
 
 The weather lives in the sim (`WEATHER` in `sim.js`: wetness, wind, how fast the pitch soaks, puddles, mud); the look is `LIGHT` in `render.js`. Don't yank the stick round at full sprint in a storm.
 
+## Goalkeepers
+A keeper has two stats: **keeping** (reactions, spring, hands) and **consistency** (how often he has a bad moment, and how much his form varies from match to match). Every shot is a race: he reacts, dives as fast as he can, and has to get a hand to it. Pace, a full stretch and the top corner make a save harder. Drilled into the corner from close range, it's usually a goal; straight at him, it's usually saved. A good keeper holds it or pushes it away from danger (round the post, over the bar, out wide); a poorer one palms it back into the box. Every keeper now and then reacts late, dives the wrong way, fumbles a catch, or lets a soft one squirm under him: the less consistent he is, the more often. Team sheets show both stats (GK, CON).
+
 ## Rules
 - **Fouls:** a slide that takes the man before the ball, or a standing tackle through the back of him. From behind or late is worse.
 - **Advantage:** in their attacking half the ref waits a moment; if the fouled side keeps the ball, play on ("ADVANTAGE"). If they lose it within a couple of seconds, he brings it back for the free kick.
 - **Free kicks:** defenders retreat ten yards. In shooting range they put up a wall of 2-5 men (they jump for a chipped one) and the attackers line up in the box, onside. Tap fire to pass, hold to shoot, aftertouch to bend it round the wall.
 - **Penalties:** for fouls in the box. Everyone waits outside the box and the D; the keeper guesses a side. A penalty is always taken, even if time is up.
 - **Cards:** yellow for a reckless foul, red for a second yellow, a nasty one, or the last man stopping a clear run on goal. Cards are shown at the next stoppage; a sent-off player walks to the bench and his side plays a man down (red cards show under the score). If the keeper goes, the defender nearest goal takes the gloves. A card still owed when the half ends goes in the book.
-- **Offside:** judged when a team-mate plays the ball (not from throw-ins, corners or goal kicks); flagged when the offside player gets involved, for an indirect free kick (someone else has to touch it before it can go in). CPU strikers hold the line and CPU passers rarely pick out an offside man; you have to time it yourself.
+- **Offside:** judged when a team-mate plays the ball (not from throw-ins, corners or goal kicks); flagged when the offside player gets involved, for an indirect free kick (someone else has to touch it before it can go in). A moment after the flag goes up, play pauses on the instant the ball was played: a cyan line across the grass at the second-last defender, a red one at the attacker, the gap shaded and how far off he was. Any key skips it. Level is onside, and so is anyone in his own half when it's played. A heavy first touch counts as a touch, so offside is judged again from there. A keeper's save doesn't reset it (that's the law). CPU strikers hold the line, and CPU passers (keepers included) rarely pick out an offside man; you have to time it yourself.
 
 ## Not yet implemented
 Substitutions, career mode.

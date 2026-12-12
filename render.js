@@ -1243,8 +1243,7 @@ function event(e, G) {
       fx.banner = { kind: 'goal', t0: G.clock, dur: 3, sub: `${who}${g.og ? ' (OG)' : ''} ${g.minute}'` };
       break;
     }
-    // a team's style catching fire, and counter-attacks: a callout (and the crowd stirs)
-    case 'hot': fx.label = { text: e.data.text, t0: G.clock, dur: 2.2, y: 38 }; fx.ex = Math.min(1, fx.ex + 0.3); fx.exHold = 2; break;
+    // the ref's calls (advantage, an indirect free kick that went straight in): a callout, and the crowd stirs
     case 'label': fx.label = { text: e.data, t0: G.clock, y: 38 }; fx.ex = Math.min(1, fx.ex + 0.25); fx.exHold = 1.2; break;
     case 'halftime': fx.whistleT = 1.5; fx.banner = { kind: 'title', text: 'HALF TIME', t0: G.clock, dur: 3.5, sub: scoreLine(G) }; break;
     // half time skipped: the second half starts while the banner is still up, so it fades straight out
@@ -1337,6 +1336,7 @@ function drawHud(g, G, humanColors, t) {
 // ---------- small pixel-art bits drawn on the sprites' grid (K screen px per art pixel) ----------
 const OUTLINE = '#14101c';
 const MARKER = ['ooooooo', 'ohhhhco', '.occso.', '..oso..', '...o...'];   // the "you" arrow over the controlled player
+const RETICLE = ['..ooo..', '.occco.', 'oc...co', 'oc.h.co', 'oc...co', '.occco.', '..ooo..'];   // a penalty's aim, on the goal
 // a bar n of w cells full: outline, then each full cell coloured by fill(i), empty cells dark
 function bar(w, n, fill) {
   let mid = 'o'; for (let i = 0; i < w; i++) mid += i < n ? fill(i) : 'e';
@@ -1378,7 +1378,13 @@ function draw(ctx, G, humanColors) {
 
   const b = G.ball;
   let tx = b.x + clamp(b.vx * 0.25, -40, 40), ty = b.y - b.z * 0.5 + clamp(b.vy * 0.25, -40, 40);
-  if (G.state === 'halftime' || G.state === 'fulltime') {   // follow the players, not the dead ball
+  // a penalty: frame the spot and the whole goal (centred on the ball, the goal sat at the edge of the screen,
+  // half under the scoreboard). From the ref's whistle until the kick is dealt with.
+  const pspot = G.state === 'foul' && G.foul && G.foul.kind === 'penalty' ? G.foul
+    : G.state === 'setpiece' && G.sp && G.sp.type === 'penalty' ? G.sp : G.pen && G.state === 'play' ? G.pen.spot : null;
+  if (fx.offStill) { tx = fx.offStill.x; ty = (fx.offStill.y + fx.offStill.lineY) / 2; }   // the offside picture: the man and the line
+  else if (pspot) { const gy = pspot.y < L / 2 ? 0 : L; tx = W / 2; ty = pspot.y + (gy - pspot.y) * 0.62; }
+  else if (G.state === 'halftime' || G.state === 'fulltime') {   // follow the players, not the dead ball
     const ps = G.teams[0].players.concat(G.teams[1].players);
     tx = ps.reduce((a, q) => a + q.x, 0) / ps.length; ty = ps.reduce((a, q) => a + q.y, 0) / ps.length;
   }
@@ -1450,7 +1456,16 @@ function draw(ctx, G, humanColors) {
   drawFlags(ctx, ox, oy, t, G);
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
   drawSky(ctx, G, t);
+  if (fx.offStill) drawOffsideLines(ctx, SX, SY, t);
 
+  // taking a penalty: where it's going, at the height the power so far would put it
+  if (!fx.replay && G.sp && G.sp.type === 'penalty') for (const h of G.humans) {
+    if (!h.pk || G.sp.taker !== h.player) continue;
+    const pw = h.charging ? clamp(h.fireT / (h.chargeMax || 1), 0, 1) : h.pk.run ? h.pk.pw : 0.3;
+    const gy = G.sp.y < L / 2 ? 0 : L, z = 2 + pw * 13 + Math.max(0, pw - 0.85) / 0.15 * 12, K = SP.SCALE;
+    const col = (humanColors && humanColors[h.src]) || '#ffe14a';
+    pixelArt(ctx, RETICLE, { o: OUTLINE, c: col, h: shade(col, 0.5) }, SX(W / 2 + h.pk.aim * (GOAL_W / 2 - 2)) - 3 * K, SY(gy) - Math.round(z * RS) - 3 * K, K);
+  }
   // the controlled player's marker and his legs/shot-power bar: pixel art on the sprites' own 2x grid
   if (!fx.replay) for (const h of G.humans) {
     const p = h.player; if (!p) continue;
@@ -1458,7 +1473,7 @@ function draw(ctx, G, humanColors) {
     const col = (humanColors && humanColors[h.src]) || '#ffe14a';
     pixelArt(ctx, MARKER, { o: OUTLINE, h: shade(col, 0.45), c: col, s: shade(col, -0.3) }, X, top - 5 * K, K);
     if (h.charging) {   // shot power: fills left to right, yellow to red
-      const n = Math.round(clamp(h.fireT / S.CHARGE_TIME, 0, 1) * 13);
+      const n = Math.round(clamp(h.fireT / (h.chargeMax || S.CHARGE_TIME), 0, 1) * 13);   // (a shot or a long ball)
       pixelArt(ctx, bar(13, n, i => (i < 5 ? 'y' : i < 10 ? 'r' : 'R')), { o: OUTLINE, e: '#3a3448', y: '#ffe14a', r: '#ff9a2a', R: '#ff4a4a' }, X - 3 * K, top - 9 * K, K);
     } else if (p.energy < 0.995) {   // this player's sprint legs left (red while they recover from empty)
       const n = Math.round(p.energy * 9);
@@ -1493,13 +1508,37 @@ function replayEnd() {
   Object.assign(fx, rpSaved.fx, { replay: false });
   fx.officials.forEach((o, i) => Object.assign(o, rpSaved.offs[i]));
   Object.assign(cam, rpSaved.cam);
-  rpSaved = null;
+  rpSaved = null; fx.offStill = null;
+}
+// The offside picture (a freeze-frame of the moment the ball was played): a line across the grass at the
+// second-last defender (cyan), one at the attacker (red), the gap between them shaded, markers over both men
+// and how far off he was. Lines are drawn on the sprites' art grid: one art pixel thick, with a dark edge under.
+function offsideStill(d) { fx.offStill = d; cam.x = d.x; cam.y = (d.y + d.lineY) / 2; }
+function drawOffsideLines(g, SX, SY, t) {
+  const d = fx.offStill, K = SP.SCALE, x0 = SX(0), x1 = SX(W), ly = SY(d.lineY), py = SY(d.y);
+  g.fillStyle = 'rgba(255,58,58,0.24)'; g.fillRect(x0, Math.min(ly, py), x1 - x0, Math.abs(py - ly));
+  const line = (y, col) => {
+    g.fillStyle = 'rgba(8,6,14,0.55)'; g.fillRect(x0, y + K, x1 - x0, K);
+    for (let x = x0; x < x1; x += K * 2) { g.fillStyle = col; g.fillRect(x, y, K * 2, K); }   // (two-pixel dashes, so it reads as drawn on)
+  };
+  line(ly, '#5ce1ff'); line(py, '#ff4a4a');
+  const mark = (p, col) => {
+    if (!p) return;
+    const bob = (Math.floor(t * 4) % 2) * K, X = SX(p.x) - K * 3, top = SY(p.y) - SP.AY * K + 13 * K + bob;
+    pixelArt(g, MARKER, { o: OUTLINE, h: shade(col, 0.45), c: col, s: shade(col, -0.3) }, X, top - 5 * K, K);
+  };
+  mark(d.lineMan, '#5ce1ff'); mark(d.p, '#ff4a4a');
+  // how far: about 9 world units to the metre
+  const m = Math.max(0.1, Math.abs(d.y - d.lineY) / 9), text = `OFF BY ${m.toFixed(1)} M`, sc = 2;
+  const tw = textWidth(text, sc), tx = clamp(SX(d.x) - (tw >> 1), 12, CW - tw - 12), ty = clamp(py + (py > ly ? 10 : -26), 40, CH - 50);
+  panel(g, tx - 6, ty - 4, tw + 12, 22, 'gold');
+  drawText(g, text, tx, ty, { sc, col: '#ffffff', out: '#2a1c04' });
 }
 // fade: 0-1 black over the picture (cuts in and out); wall: seconds since it started (for the blink)
 function replayFrame(fade, wall) { fx.replayFade = fade; fx.replayWall = wall; }
 function drawReplayHud(g) {
   if (fx.replayFade > 0) { g.fillStyle = `rgba(8,6,14,${fx.replayFade.toFixed(3)})`; g.fillRect(0, 0, CW, CH); }
-  const sc = 2, text = 'REPLAY', w = textWidth(text, sc) + 24, x = CW - w - 10, y = 10;
+  const sc = 2, text = fx.offStill ? 'OFFSIDE' : 'REPLAY', w = textWidth(text, sc) + 24, x = CW - w - 10, y = 10;
   panel(g, x, y, w, 22);
   if (Math.floor(fx.replayWall * 2.5) % 2 === 0) { g.fillStyle = '#080c1e'; g.fillRect(x + 5, y + 7, 8, 8); g.fillStyle = '#ff3a3a'; g.fillRect(x + 6, y + 8, 6, 6); }
   drawText(g, text, x + 18, y + 4, { sc, col: SILVER, out: '#080c1e' });
@@ -1579,5 +1618,5 @@ function drawLogo(c, t) {
 }
 
 window.Render = { RS, CW, CH, prof, draw, resetCam, event, drawLogo, drawText, textWidth,
-  replayStart, replayEnd, replayFrame, officials: () => fx.officials };
+  replayStart, replayEnd, replayFrame, offsideStill, officials: () => fx.officials };
 })();

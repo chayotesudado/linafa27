@@ -22,7 +22,8 @@
  *   { name: "Surname", pos: "FW", rating: 80, pace: 92, shooting: 85, heading: 60,
  *     strength: 70, number: 9 }                        any stat given overrides the generated one
  *
- * Stats (10-99): pace, shooting, passing, dribbling, tackling, heading, strength, stamina, decisions, keeping.
+ * Stats (10-99): pace, shooting, passing, dribbling, tackling, heading, strength, stamina, decisions, keeping,
+ * consistency (keepers: how often he has a bad moment, and how much his form varies from match to match).
  * From the rating, the game generates them: by position, by an archetype picked for each player (a target man,
  * a speedster, a playmaker, a stopper, ...), by the team's style (a positional side passes and reads the game
  * better, a direct one is bigger and better in the air), and a little per-player variation. The name seeds it,

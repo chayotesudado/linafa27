@@ -598,6 +598,7 @@ function handleEvents(silent) {
   const G = S.G;
   for (const e of G.events) {
     R.event(e, G);
+    if (e.type === 'offside') pendingOff = e.data;
     if (silent) continue;
     switch (e.type) {
       case 'kick': Snd.kick(e.data); break;
@@ -615,7 +616,6 @@ function handleEvents(silent) {
       case 'card': Snd.swell(e.data.color === 'yellow' ? 0.2 : 0.32, 1.8); break;
       case 'save': case 'catch': Snd.thump(160, 0.08, 0.35); if (e.type === 'save') Snd.swell(0.18, 1.2); break;
       case 'shot': Snd.swell(0.12, 1.0); break;
-      case 'hot': Snd.swell(0.22, 2.0); break;
       case 'label': Snd.swell(0.16, 1.2); break;
       case 'skill': Snd.burst(2600, 0.06, 0.12, 'highpass'); Snd.swell(0.1, 0.8); break;
       case 'setpiece':
@@ -675,7 +675,24 @@ function applyFrame(G, f, nx, a) {
 }
 function resetReplay() {
   if (replay) R.replayEnd();
-  replay = null; replayedGoal = null; rec.length = 0;
+  replay = null; replayedGoal = null; rec.length = 0; pendingOff = null;
+}
+// ---------- the offside picture ----------
+// A moment after the flag goes up, play pauses on the instant the ball was played: a line across the grass at
+// the second-last defender, another at the attacker, the gap between them shaded. Then the free kick.
+const OFF_STILL = 3.2;   // seconds on screen (any key skips it)
+let pendingOff = null;
+function startOffsideStill(G, d) {
+  let fi = -1, best = 0.05;
+  for (let i = rec.length - 1; i >= 0; i--) { const dt = Math.abs(rec[i].g.clock - d.t0); if (dt < best) { best = dt; fi = i; } }
+  if (fi < 0) return false;
+  const f = rec[fi], b = G.ball;
+  const live = { g: Object.assign({}, G), b: Object.assign({}, b), es: f.es.concat(capture(G).es).map(([o]) => [o, Object.assign({}, o)]) };
+  replay = { frames: [f], gi: 0, pos: 0, fired: 1, live, wall: 0, still: d };
+  applyFrame(G, f);
+  R.replayStart(G);
+  R.offsideStill(d);
+  return true;
 }
 function startReplay(G) {
   replayedGoal = G.lastGoal;
@@ -703,6 +720,7 @@ function endReplay() {
 function advanceReplay(el) {
   const r = replay, G = S.G, n = r.frames.length;
   r.wall += el;
+  if (r.still) { if (r.wall > OFF_STILL) endReplay(); return; }
   const sec = (r.pos - r.gi) / 60, slow = sec > -SLOW[0] && sec < SLOW[1];
   r.pos = Math.min(n - 1, r.pos + el * SPEED * 60 * (slow ? SLOW_RATE : 1));
   const i = Math.floor(r.pos);
@@ -716,6 +734,11 @@ function advanceReplay(el) {
 }
 function drawReplay(el) {
   const r = replay, G = S.G, n = r.frames.length, i = Math.min(Math.floor(r.pos), n - 1);
+  if (r.still) {   // a freeze-frame: cuts in and out through black
+    applyFrame(G, r.frames[0]);
+    R.replayFrame(clamp(Math.max(1 - r.wall / 0.2, 1 - (OFF_STILL - r.wall) / 0.2), 0, 1), r.wall);
+    R.draw(ctx, G, HUMAN_COLORS); return;
+  }
   applyFrame(G, r.frames[i], r.frames[i + 1], r.pos - i);
   const left = (n - 1 - r.pos) / 60;
   R.replayFrame(clamp(Math.max(1 - r.wall / 0.25, 1 - left / 0.2), 0, 1), r.wall);
@@ -739,7 +762,7 @@ const MENU_IDS = ['home', 'away', 'p2', 'diff', 'len', 'weather'];
 
 // team sheets: formation, style and the XI with each player's kind and his two best stats
 const STAT_ABBR = { pace: 'PAC', shooting: 'SHO', passing: 'PAS', dribbling: 'DRI', tackling: 'TAC', heading: 'HEA',
-  strength: 'STR', stamina: 'STA', decisions: 'DEC', keeping: 'GK' };
+  strength: 'STR', stamina: 'STA', decisions: 'DEC', keeping: 'GK', consistency: 'CON' };
 const lumOf = c => { const n = parseInt(c.replace('#', '').replace(/^(.)(.)(.)$/, '$1$1$2$2$3$3'), 16); return ((n >> 16) * 299 + ((n >> 8) & 255) * 587 + (n & 255) * 114) / 1000; };
 function showSheet(el, def, away) {
   const t = S.teamSheet(def);
@@ -750,7 +773,8 @@ function showSheet(el, def, away) {
     return `<b style="left:${left.toFixed(1)}%;top:${top.toFixed(1)}%;background:${bg};color:${lumOf(k.shirt) > 150 ? '#14101c' : '#ffffff'}">${p.num}</b>`;
   };
   const best = p => {
-    const ks = p.role === 'GK' ? ['keeping', 'passing', 'strength', 'decisions'] : S.STAT_KEYS.filter(k => k !== 'keeping');
+    if (p.role === 'GK') return `GK ${p.st.keeping} CON ${p.st.consistency}`;   // a keeper: how good, and how reliable
+    const ks = S.STAT_KEYS.filter(k => k !== 'keeping' && k !== 'consistency');
     return ks.map(k => [k, p.st[k]]).sort((a, c) => c[1] - a[1]).slice(0, 2).map(([k, v]) => `${STAT_ABBR[k]} ${v}`).join(' ');
   };
   el.innerHTML = `<h3>${esc(t.name)}</h3><div class="tac">${esc(t.formation)} · ${esc(t.label)} <span>· ${t.rating}</span></div>` +
@@ -826,6 +850,9 @@ function frame(now) {
       const G = S.G;
       // the celebration's last step (the next one sets up the kick-off): show the goal again first
       if (G.state === 'goal' && G.stateT + DT > S.GOAL_LEN && G.lastGoal !== replayedGoal && startReplay(G)) { acc = 0; break; }
+      // the flag's been up a moment: show why
+      if (pendingOff && G.state === 'foul' && G.stateT > 0.8) { const d = pendingOff; pendingOff = null; if (startOffsideStill(G, d)) { acc = 0; break; } }
+      if (pendingOff && G.state !== 'foul') pendingOff = null;
       snapshot(G); S.step(inp); acc -= DT; record(G); handleEvents(demo);
     }
     if (R.prof.on) R.prof.ms.sim = (R.prof.ms.sim || 0) + performance.now() - t0;
