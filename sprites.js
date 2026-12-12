@@ -1045,12 +1045,36 @@ function inShadow(c) {
   g.putImageData(id, 0, 0);
 }
 
+// Mud on the kit, building up through a wet match (lv 1-3, set by the renderer as p._mudLv): boots and socks
+// first, then the shorts, then everywhere. It goes on in clumps (a coarse 2x2 noise), never over the outline,
+// darker where the kit was in shadow. A player lying in it gets it all over.
+const MUD_LIT = rgb('#6a4a2c'), MUD_DK = rgb('#43301c'), MUD_SPECK = rgb('#86643f');
+const LYING = { slide: 1, fall: 1, down: 1, kneel: 1, diveLow: 1, diveMid: 1, diveHigh: 1, diveTip: 1, divehead: 1 };
+function muddy(c, lv, seed, lying) {
+  const g = c.getContext('2d'), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data;
+  const reach = [0, 7, 13, 20][lv], dens = [0, 0.48, 0.6, 0.68][lv];
+  const hh = (x, y, k) => { let v = Math.imul(x + 101, 73856093) ^ Math.imul(y + 37, 19349663) ^ Math.imul(seed + k, 83492791); v = Math.imul(v ^ (v >>> 13), 1274126177); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    if (!d[i + 3] || (Math.abs(d[i] - OR) < 8 && Math.abs(d[i + 1] - OG) < 8 && Math.abs(d[i + 2] - OB) < 8)) continue;
+    const up = AY - y;   // rows above the ground
+    const p = lying ? dens * 0.8 : dens * clamp01(1 - (up - reach * 0.45) / (reach * 0.55 + 0.01));
+    if (p <= 0 || hh(x >> 1, y >> 1, 0) > p) continue;
+    const L = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2], r = hh(x, y, 7);
+    const col = r < 0.12 ? MUD_SPECK : L < 95 ? MUD_DK : MUD_LIT, k = 0.88;
+    for (let j = 0; j < 3; j++) d[i + j] = Math.round(d[i + j] * (1 - k) + col[j] * k);
+  }
+  g.putImageData(id, 0, 0);
+}
+const clamp01 = v => (v < 0 ? 0 : v > 1 ? 1 : v);
+
 // ---------- public: player sprite ----------
 const cache = new WeakMap();
 // mayCreate false: return null instead of drawing a sprite that isn't cached (the caller is out of budget)
 function playerSprite(p, pose, f, sec, extra, shadowed, mayCreate = true) {
   let m = cache.get(p); if (!m) { m = new Map(); cache.set(p, m); }
-  const key = pose + '|' + f + '|' + sec + '|' + (extra || 0) + (shadowed ? '|s' : '') + (p.role === 'GK' ? '|g' : '');   // (an outfielder can go in goal)
+  const mud = p._mudLv || 0;
+  const key = pose + '|' + f + '|' + sec + '|' + (extra || 0) + (shadowed ? '|s' : '') + (p.role === 'GK' ? '|g' : '') + (mud ? '|m' + mud : '');   // (an outfielder can go in goal)
   let e = m.get(key);
   if (!e || !live(e)) {
     if (!mayCreate) return null;
@@ -1062,6 +1086,7 @@ function playerSprite(p, pose, f, sec, extra, shadowed, mayCreate = true) {
       : drawRig(g, p, k, lk, poseParams(pose, f, lk, extra), sec);
     shadeForm(c);
     rimLight(c);
+    if (mud) muddy(c, mud, hashStr(p.name || 'ref'), !!LYING[pose]);
     if (shadowed) inShadow(c);
     e = playerAtlas.put(c); e.hand = info.hand; e.made = true; m.set(key, e);
   }

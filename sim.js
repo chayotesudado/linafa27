@@ -23,6 +23,34 @@ const HALFTIME_LEN = 7, FULLTIME_LEN = 10;   // seconds of walking off / celebra
 const GOAL_LEN = 4.2;                         // a goal's celebration (long enough for the batucada)
 const TAP_TIME = 0.16, CHARGE_TIME = 0.5, AFTERTOUCH_TIME = 0.5;
 
+// ---------- weather ----------
+// A Costa Rican afternoon: dry-season sun, a grey sky, "pelo de gato" drizzle, an aguacero, or a temporal that
+// turns the pitch into a bog.
+//   wet     how wet the grass is: the ball skids on and bounces lower, players lose their footing on sharp
+//           turns and take longer to change direction, slides go further, keepers spill it
+//   rain    how hard it's coming down (for the eye and ear; it rises and falls through the match)
+//   wind    drift on a ball in the air (world units/s², gusting)
+//   soak    how sodden the pitch is at kick-off and at full time: puddles fill and the mud spreads as it goes up
+//   puddles, mud   how many patches of standing water and churned mud the pitch has
+//   bolts   lightning
+// Sunny is the game as it always was: every weather term drops out when wet, wind and the patches are zero.
+const WEATHER = {
+  sunny:    { wet: 0,    rain: 0,    wind: 0,  soak: [0, 0],       puddles: 0,  mud: 0, bolts: 0 },
+  overcast: { wet: 0.05, rain: 0,    wind: 10, soak: [0, 0],       puddles: 0,  mud: 0, bolts: 0 },
+  drizzle:  { wet: 0.4,  rain: 0.25, wind: 5,  soak: [0.15, 0.45], puddles: 2,  mud: 0, bolts: 0 },
+  rain:     { wet: 0.75, rain: 0.6,  wind: 8,  soak: [0.35, 0.85], puddles: 6,  mud: 2, bolts: 0 },
+  storm:    { wet: 1,    rain: 1,    wind: 18, soak: [0.55, 1],    puddles: 10, mud: 5, bolts: 1 },
+};
+const WEATHER_KINDS = Object.keys(WEATHER);
+// the "random" pick, weighted like the rainy season: as likely to rain as not
+const WEATHER_ODDS = { sunny: 30, overcast: 20, drizzle: 20, rain: 18, storm: 12 };
+function pickWeather(kind) {
+  if (WEATHER[kind]) return kind;
+  let r = Math.random() * 100;
+  for (const k of WEATHER_KINDS) { r -= WEATHER_ODDS[k]; if (r < 0) return k; }
+  return 'sunny';
+}
+
 // Formation slots as [fx, fy]: fx 0..1 across (left→right as the team attacks),
 // fy 0..1 from own goal line toward the opponent's.
 const FORMATIONS = {
@@ -289,7 +317,7 @@ const TIRED_PACE = 0.72;   // legs gone (sprint energy ran out): this slow until
 const halfGone = () => clamp(G.time / G.halfLen, 0, 1);
 // as each half wears on everyone slows a touch, the less stamina the more (about 7% by the end at 50, 2% at 85)
 const legs = p => 1 - (1 - p.st.stamina / 100) * 0.14 * halfGone();
-const pace = p => p.speed * legs(p) * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1);
+const pace = p => p.speed * legs(p) * (p.boostT > 0 ? p.boost : 1) * (p.team.hotT > G.clock ? 1.04 : 1) * (p.tired ? TIRED_PACE : 1) * (1 - (p.bog || 0));
 // pressing tires a stamina team out as each half goes on; a player with more stamina keeps it up longer
 const fatigue = (t, p) => 1 - sty(t).stamina * halfGone() * (p ? clamp(1.6 - p.st.stamina / 100 * 1.2, 0.4, 1.5) : 1);
 // how hard he is to take the ball off: mostly close control, some pace
@@ -366,6 +394,106 @@ function makeTeam(def, dir) {
   return t;
 }
 
+// ---------- the pitch under the weather ----------
+// Patches of standing water and mud, each a blob of a few overlapping ellipses ([dx, dy, rx, ry] around x, y).
+// A patch shows once the pitch is soaked past its t0 and grows (scale) as it gets wetter; level is how deep
+// it is. The renderer draws the very same shapes.
+function makePatches(cfg) {
+  const out = [], R = Math.random;
+  const blob = (kind, x, y, rx, ry, t0) => {
+    const parts = [[0, 0, rx, ry]];
+    for (let i = 0, n = 2 + Math.floor(R() * 3); i < n; i++) {
+      const a = R() * Math.PI * 2;
+      parts.push([Math.cos(a) * rx * 0.6, Math.sin(a) * ry * 0.6, rx * (0.4 + R() * 0.4), ry * (0.45 + R() * 0.4)]);
+    }
+    const extX = Math.max(...parts.map(q => Math.abs(q[0]) + q[2])), extY = Math.max(...parts.map(q => Math.abs(q[1]) + q[3]));
+    // kept on the pitch: water inside the lines, mud no more than a stud's length over the goal line
+    const m = kind === 'water' ? 3 : -4;
+    if (kind === 'water') x = clamp(x, extX + m, W - extX - m);
+    y = clamp(y, extY + m, L - extY - m);
+    out.push({ kind, x, y, parts, t0, ext: Math.max(extX, extY), level: 0, scale: 0, seed: Math.floor(R() * 1e9) });
+  };
+  // mud where the boots wear the grass away: both goalmouths, the centre circle, the penalty spots
+  const MUD = [[W / 2, 24, 36, 15], [W / 2, L - 24, 36, 15], [W / 2, L / 2, 32, 22], [W / 2, SPOT_D + 6, 20, 12], [W / 2, L - SPOT_D - 6, 20, 12]];
+  for (let i = 0; i < cfg.mud && i < MUD.length; i++) {
+    const [x, y, rx, ry] = MUD[i];
+    blob('mud', x + (R() - 0.5) * 12, y + (R() - 0.5) * 6, rx * (0.8 + R() * 0.4), ry * (0.8 + R() * 0.4), i < 2 ? 0 : 0.1 + i * 0.08);
+  }
+  // water sits in the worn goalmouths, down the flanks and in the odd hollow anywhere
+  for (let i = 0; i < cfg.puddles; i++) {
+    const z = R(); let x, y;
+    if (z < 0.3) { x = W / 2 + (R() - 0.5) * BOX_W * 0.8; y = R() < 0.5 ? 8 + R() * BOX_D : L - 8 - R() * BOX_D; }
+    else if (z < 0.6) { x = R() < 0.5 ? 14 + R() * 60 : W - 14 - R() * 60; y = 30 + R() * (L - 60); }
+    else { x = 30 + R() * (W - 60); y = 30 + R() * (L - 60); }
+    const r = (7 + R() * 11) * (cfg.puddles > 8 ? 1.35 : 1);   // a storm's are bigger
+    blob('water', x, y, r * (1 + R() * 0.6), r * (0.6 + R() * 0.4), 0.2 + R() * 0.6);
+  }
+  return out;
+}
+// how wet the pitch has got so far, and the patches with it
+function soakPatches() {
+  const w = G.weather, c = w.cfg;
+  const prog = clamp(((G.half - 1) * G.halfLen + G.time) / (2 * G.halfLen), 0, 1);
+  w.soak = c.soak[0] + (c.soak[1] - c.soak[0]) * prog;
+  for (const pt of w.patches) {
+    // mud is there from the start and spreads; water only collects once the pitch is soaked past t0
+    pt.level = pt.kind === 'mud' ? clamp(0.4 + (w.soak - pt.t0) * 1.2, 0, 1) : clamp((w.soak - pt.t0) / 0.35, 0, 1);
+    pt.scale = pt.level > 0 ? 0.35 + 0.65 * pt.level : 0;
+  }
+}
+// water and mud underfoot at (x, y), 0..1 each, left in SURF_W and SURF_M (no allocation: it runs for every
+// player every step)
+let SURF_W = 0, SURF_M = 0;
+function surfaceAt(x, y) {
+  SURF_W = 0; SURF_M = 0;
+  const pts = G.weather.patches;
+  for (let i = 0; i < pts.length; i++) {
+    const pt = pts[i], s = pt.scale;
+    if (s <= 0) continue;
+    const dx = x - pt.x, dy = y - pt.y;
+    if (Math.abs(dx) > pt.ext * s || Math.abs(dy) > pt.ext * s) continue;
+    let q = 9;
+    for (const [ox, oy, rx, ry] of pt.parts) { const u = (dx - ox * s) / (rx * s), v = (dy - oy * s) / (ry * s); q = Math.min(q, u * u + v * v); }
+    if (q >= 1) continue;
+    const d = pt.level * Math.min(1, (1 - q) * 2.5);   // shallow at the edge
+    if (pt.kind === 'water') SURF_W = Math.max(SURF_W, d); else SURF_M = Math.max(SURF_M, d);
+  }
+}
+// the deepest water along a ground pass from a to b (the CPU chips it over a puddle rather than see it die)
+function waterOnPath(ax, ay, bx, by) {
+  if (!G.weather.patches.length) return 0;
+  let m = 0;
+  for (let i = 1; i <= 10; i++) { surfaceAt(ax + (bx - ax) * i / 11, ay + (by - ay) * i / 11); m = Math.max(m, SURF_W); }
+  return m;
+}
+// the sky through the match: showers come and go, the wind gusts, lightning now and then
+function updateWeather(dt) {
+  const w = G.weather, c = w.cfg, t = G.clock;
+  w.patchT -= dt;
+  if (w.patchT <= 0) { w.patchT = 0.5; soakPatches(); }
+  if (c.rain) w.rain = clamp(c.rain * (0.8 + 0.2 * Math.sin(t * 0.05 + w.ph) + 0.12 * Math.sin(t * 0.23 + w.ph * 2)), 0.08, 1);
+  if (c.wind) {
+    const g = clamp(0.7 + 0.25 * Math.sin(t * 0.21 + w.ph) + 0.35 * Math.max(0, Math.sin(t * 0.83 + w.ph * 3)), 0.3, 1.4);
+    w.gust = g; w.wx = w.dirX * c.wind * g; w.wy = w.dirY * c.wind * g;
+  }
+  if (c.bolts && t > w.boltT) { w.boltT = t + rand(8, 26); emit('lightning', { near: Math.random() }); }
+}
+function newWeather(kind) {
+  const cfg = WEATHER[kind], a = Math.random() * Math.PI * 2, wet = cfg.wet;
+  const w = { kind, cfg, wet, rain: cfg.rain, soak: cfg.soak[0], patches: makePatches(cfg), patchT: 0,
+    dirX: Math.cos(a), dirY: Math.sin(a), wx: 0, wy: 0, gust: 1, ph: Math.random() * 6, boltT: rand(3, 9),
+    // what the wet does to the game, worked out once
+    fric: GROUND_FRICTION * (1 - 0.22 * wet),          // wet grass: the ball skids on
+    rebound: 0.45 - 0.12 * wet, skid: 0.88 + 0.07 * wet, // lower bounce, keeps its pace off the turf
+    grip: wet >= 0.3 ? 40 - 25 * wet : 0,               // how quickly a player can change velocity (0: at once)
+    slip: wet >= 0.3 ? 0.4 * wet * wet : 0,             // chance a second of hard turning at speed has him over
+    slideFric: 2.2 - 0.9 * wet,                          // slides skate on
+    hands: 1 - 0.2 * wet,                                // the keeper's grip on a wet ball
+    touch: 1 - 0.3 * wet,                                // a fast ball off a wet surface is harder to kill
+    passPace: Math.sqrt(1 - 0.22 * wet) };               // passes are played softer, as they skid on
+  return w;
+}
+
 function newBall() {
   return { x: W / 2, y: L / 2, z: 0, vx: 0, vy: 0, vz: 0, spin: 0, owner: null, lastTouch: null,
     noTouchP: null, noTouchT: 0, flightT: 0, stealCD: 0, target: null, passer: null, after: null, inNet: 0, roll: 0, indirect: null };
@@ -386,6 +514,7 @@ function newMatch(homeDef, awayDef, opts) {
     halfLen: (opts.halfMinutes || 3) * 60, stateT: 0, events: [], humans: [], clock: 0,
     firstKick: A, goals: [], lastGoal: null,
     foul: null, adv: null, offside: null, pen: null, pendingCards: [], cardShow: null, offPitch: [] };
+  G.weather = newWeather(pickWeather(opts.weather)); soakPatches();
   if (opts.p1 !== false) addHuman(A, 'p1');
   if (opts.p2) addHuman(B, 'p2');
   G.diff = DIFFICULTY[opts.difficulty] || DIFFICULTY.normal;
@@ -416,7 +545,7 @@ function inOwnBox(t, x, y) {
 function possTeam() { const b = G.ball; return b.owner ? b.owner.team : b.lastTouch ? b.lastTouch.team : null; }
 function nearestTo(list, pt) { let best = null, bd = 1e9; for (const p of list) { const d = dist(p, pt); if (d < bd) { bd = d; best = p; } } return best; }
 function predictBall(t) {
-  const b = G.ball; const k = b.z > 0.5 ? AIR_FRICTION : GROUND_FRICTION;
+  const b = G.ball; const k = b.z > 0.5 ? AIR_FRICTION : G.weather.fric;
   const f = (1 - Math.exp(-k * t)) / k;
   return { x: b.x + b.vx * f, y: b.y + b.vy * f };
 }
@@ -615,8 +744,9 @@ function passTo(p, m, lofted) {
   const lead = m._run ? TUNE.runLead : TUNE.lead;
   let tx = m.x + m.vx * lead, ty = m.y + m.vy * lead;
   let dx = tx - p.x, dy = ty - p.y; const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
-  [dx, dy] = rot(dx, dy, (1 - p.st.passing / 100) * 0.18 * rand(-1, 1) * (vsHuman(p.team) ? G.diff.cpuPassErr : 1));
+  [dx, dy] = rot(dx, dy, (1 - p.st.passing / 100) * 0.18 * rand(-1, 1) * (vsHuman(p.team) ? G.diff.cpuPassErr : 1) * (1 + G.weather.wet));
   G._passing = true;
+  if (!lofted && d > 30 && waterOnPath(p.x, p.y, p.x + dx * d, p.y + dy * d) > 0.3) lofted = true;   // a ground ball would die in the puddle
   if (lofted || d > ps(170)) { const vh = loftSpeed(d); kick(p, dx, dy, vh, GRAV * (d / vh) / 2); }
   else kick(p, dx, dy, passSpeed(d), 0);
   G._passing = false;
@@ -631,7 +761,7 @@ function notePass(p, m, long) {
 }
 
 // Firm enough to arrive before defenders close in, still controllable.
-const passSpeed = d => clamp(d / PS * 1.5 + 60, 110, 360) * PACE;
+const passSpeed = d => clamp(d / PS * 1.5 + 60, 110, 360) * PACE * G.weather.passPace;
 // a lofted ball over distance d: faster than PACE alone, so long balls don't hang forever on the bigger pitch
 const loftSpeed = (d, base = 130, k = 0.4) => (base + k * d / PS) * PACE * LOFT;
 
@@ -1276,10 +1406,10 @@ function cpuCarry(p, dt) {
     const roll = q => Math.random() < 1 - Math.pow(1 - Math.min(0.95, q), 1 / Math.sqrt(tf));   // same odds per second whatever the tempo
     // crosses (before the speculative shot from out wide): cross-happy styles whip it in early, from deeper and less wide
     if (dG > ps(100) && Math.abs(p.x - gx) > W * (0.3 - s.crossBias * 0.12) && Math.abs(gy - p.y) < ps(135 + s.crossBias * 240) && roll(s.crossBias)) { cpuCross(p); return; }
-    const shootD = s.shootDist + ps(ctr ? 20 : 0), dg = dG / PS;
+    const wet = G.weather.wet, shootD = (s.shootDist + ps(ctr ? 20 : 0)) * (1 + 0.06 * wet), dg = dG / PS;
     if (dG < shootD && Math.abs(p.x - gx) < dG * 0.9 + 10) {
       // from further out, a poor decision-maker shoots when he shouldn't, a good one keeps it
-      const pr = (dg < 80 ? 0.78 : dg < 115 ? 0.48 : dg < 150 ? 0.16 : 0.07) * (dg < 80 ? 1 : s.shootEager * (1 + 0.4 * (muddle(p) - 0.45)));
+      const pr = (dg < 80 ? 0.78 : dg < 115 ? 0.48 : dg < 150 ? 0.16 : 0.07) * (dg < 80 ? 1 : s.shootEager * (1 + 0.4 * (muddle(p) - 0.45)) * (1 + 0.3 * wet));
       if (roll(pr)) { cpuShoot(p); return; }
     }
     // possession clock: too long without going forward, so force something risky
@@ -1306,6 +1436,14 @@ function cpuCarry(p, dt) {
     if (d > 45 || d < 0.1) continue;
     const ahead = (rx * ux + ry * uy) / d; if (ahead < 0.1) continue;
     const side = Math.sign(rx * -uy + ry * ux) || 1, w = (45 - d) / 45 * 1.5 * ahead;
+    dx -= side * -uy * w; dy -= side * ux * w;
+  }
+  for (const pt of G.weather.patches) {   // and round the puddles: the ball would stick in them
+    if (pt.kind !== 'water' || pt.level < 0.25) continue;
+    const rx = pt.x - p.x, ry = pt.y - p.y, d = Math.hypot(rx, ry), r = pt.ext * pt.scale + 26;
+    if (d > r || d < 0.1) continue;
+    const ahead = (rx * ux + ry * uy) / d; if (ahead < 0.2) continue;
+    const side = Math.sign(rx * -uy + ry * ux) || 1, w = (r - d) / r * 1.3 * ahead;
     dx -= side * -uy * w; dy -= side * ux * w;
   }
   if (p.x < 30) dx += (30 - p.x) / 30;
@@ -1375,12 +1513,18 @@ function gkCatch(p) {
   const dv = p.state === 'dive';
   if (b.z > (dv ? 24 : 28) || dist(p, b) > (dv ? 14 : 9)) return;
   const spd = Math.hypot(b.vx, b.vy);
-  const pc = clamp(p.st.keeping / 100 * (1.4 - spd / (320 * PACE)), 0.12, 0.97);
+  const wx = G.weather, pc = clamp(p.st.keeping / 100 * (1.4 - spd / (320 * PACE)) * wx.hands, 0.12, 0.97);
   const r = Math.random();
   if (spd < 70 * PACE || r < pc) {
     Object.assign(b, { owner: p, lastTouch: p, after: null, vx: 0, vy: 0, vz: 0, z: 0, target: null });
     p.holdT = 0; emit('catch');
     G.offside = null;
+  } else if (wx.wet > 0.3 && r < pc + (1 - pc) * 0.4 * wx.wet) {
+    // a wet ball squirms out of his gloves: loose at his feet, or now and then on under him toward the line
+    const under = Math.random() < 0.12 * wx.wet;
+    Object.assign(b, { vx: under ? b.vx * 0.15 : rand(-45, 45), vy: under ? b.vy * 0.15 : t.dir * rand(15, 45), vz: rand(6, 18),
+      lastTouch: p, noTouchP: p, noTouchT: 0.45, after: null, spin: 0, target: null });
+    p.missCD = 0.7; emit('save'); emit('spill', p);
   } else if (r < pc + (1 - pc) * 0.65) {
     const side = Math.random() < 0.5 ? -1 : 1;
     Object.assign(b, { vx: side * rand(60, 120) + b.vx * 0.15, vy: t.dir * rand(30, 90), vz: rand(20, 70),
@@ -1467,10 +1611,17 @@ function contact() {
   if (mode === 'foot') {
     if (best.state === 'slide') { if (!best.slideWon) { knock(best); best.slideWon = true; } return; }
     const spd = Math.hypot(b.vx, b.vy);
-    if (spd > 270 * PACE && !(best.team.human && G.diff.cleanTouch) && Math.random() > best.st.passing / 140) {
+    if (spd > 270 * PACE * G.weather.touch && !(best.team.human && G.diff.cleanTouch) && Math.random() > best.st.passing / 140) {
       [b.vx, b.vy] = rot(b.vx * -0.25, b.vy * -0.25, rand(-1, 1));
       Object.assign(b, { vz: rand(10, 40), lastTouch: best, noTouchP: best, noTouchT: 0.3, after: null, target: null });
       emit('kick', 80); return;
+    }
+    if (G.weather.wet > 0.3 && spd > 120 * PACE && Math.random() < 0.2 * G.weather.wet * (1.5 - best.st.dribbling / 100) * (1 + (best.wade || 0) * 2)) {
+      // it skids off the wet surface and runs away from him
+      const [ux, uy] = norm(b.vx, b.vy);
+      Object.assign(b, { vx: ux * spd * 0.45 + rand(-20, 20), vy: uy * spd * 0.45 + rand(-20, 20), vz: 0,
+        lastTouch: best, noTouchP: best, noTouchT: 0.3, after: null, target: null, passer: null });
+      ST(best.team, 'skids'); emit('kick', 60); return;
     }
     const from = b.passer;
     G.offside = null;   // he wasn't offside (offsideTouch above), so whoever was is level again
@@ -1545,8 +1696,10 @@ function separate() {
 function updatePlayer(p, dt) {
   p.stun = Math.max(0, p.stun - dt); p.headCD -= dt; p.missCD -= dt; p.boostT -= dt;
   p.jump = Math.max(0, p.jump - dt); p.kickAnim = Math.max(0, p.kickAnim - dt);
+  const wx = G.weather;
+  if (wx.patches.length) { surfaceAt(p.x, p.y); p.bog = SURF_W * 0.3 + SURF_M * 0.18; p.wade = SURF_W; p.mud = SURF_M; }   // wading slows him
   if (p.state === 'slide') {
-    p.stateT -= dt; const f = Math.exp(-2.2 * dt); p.vx *= f; p.vy *= f; slideContact(p);
+    p.stateT -= dt; const f = Math.exp(-(wx.slideFric - (p.wade || 0) * 0.5) * dt); p.vx *= f; p.vy *= f; slideContact(p);
     if (p.stateT <= 0) { p.state = 'down'; p.stateT = 0.35; }
   } else if (p.state === 'down') {
     p.vx *= 0.8; p.vy *= 0.8; p.stateT -= dt; if (p.stateT <= 0) p.state = 'ok';
@@ -1554,11 +1707,12 @@ function updatePlayer(p, dt) {
     p.stateT -= dt; const f = Math.exp(-3 * dt); p.vx *= f; p.vy *= f; gkCatch(p);
     if (p.stateT <= 0) { p.state = 'down'; p.stateT = 0.5; }
   } else {
-    const h = p.team.human;
+    const h = p.team.human, ovx = p.vx, ovy = p.vy;
     if (G.state === 'halftime' || G.state === 'fulltime') endAI(p);
     else if (h && h.player === p && (G.state === 'play' || G.state === 'setpiece')) humanControl(h, p, dt);
     else if (p.role === 'GK') gkAI(p, dt);
     else ai(p, dt);
+    if (wx.grip && G.state === 'play' && p.state === 'ok') traction(p, ovx, ovy, dt);
   }
   p.x = clamp(p.x + p.vx * dt, -15, W + 15);
   p.y = clamp(p.y + p.vy * dt, -15, L + 15);
@@ -1566,6 +1720,27 @@ function updatePlayer(p, dt) {
   if (p.sprintT !== G.clock && p.energy < 1) {   // every player's legs recover while he isn't sprinting
     p.energy = Math.min(1, p.energy + SPRINT_GAIN * (0.5 + p.st.stamina / 100) * dt); if (p.energy > 0.35) p.tired = false;
   }
+}
+
+// On a wet pitch a player can't change velocity at once (he wanted p.vx/p.vy; he was going ovx/ovy), and a hard
+// turn or stop at speed can take his feet away: he goes down and loses the ball. Mud and water make it worse.
+function traction(p, ovx, ovy, dt) {
+  const wx = G.weather, b = G.ball, bad = 1 + (p.mud || 0) + (p.wade || 0);
+  const k = Math.min(1, dt * wx.grip / bad);
+  const tvx = p.vx, tvy = p.vy;
+  p.vx = ovx + (tvx - ovx) * k; p.vy = ovy + (tvy - ovy) * k;
+  const os = Math.hypot(ovx, ovy);
+  if (os < p.speed * 0.8 || p.role === 'GK' || p.stun > 0) return;
+  const ts = Math.hypot(tvx, tvy);
+  // how hard the turn: 0 carrying on, 1 a right angle, 2 straight back (or a dead stop)
+  const turn = ts < os * 0.3 ? 1.6 : 1 - (ovx * tvx + ovy * tvy) / (os * ts);
+  if (turn < 0.7) return;
+  const balance = 1.5 - (p.st.dribbling * 0.6 + p.st.strength * 0.4) / 100;   // the nimble and the strong keep their feet
+  if (Math.random() > wx.slip * (turn - 0.6) * balance * bad * dt) return;
+  p.state = 'down'; p.stateT = 0.75; p.vx = ovx * 0.7; p.vy = ovy * 0.7; p.boostT = 0;
+  if (b.owner === p) Object.assign(b, { owner: null, vx: ovx * 0.9, vy: ovy * 0.9, vz: 0, lastTouch: p, noTouchP: p, noTouchT: 0.35, target: null, after: null });
+  ST(p.team, 'slips');
+  emit('slip', p);
 }
 
 // ---------- ball ----------
@@ -1600,6 +1775,8 @@ function updateBall(dt) {
       }
     }
   }
+  const wx = G.weather;
+  if (wx.wx && b.z > 1) { b.vx += wx.wx * dt; b.vy += wx.wy * dt; }   // the wind carries a ball in the air
   const sp = Math.hypot(b.vx, b.vy);
   if (sp > 5 && b.spin) {
     const ux = b.vx / sp, uy = b.vy / sp;
@@ -1611,10 +1788,24 @@ function updateBall(dt) {
     b.vz -= GRAV * dt; b.z += b.vz * dt;
     if (b.z <= 0) {
       b.z = 0;
-      if (b.vz < -70) { b.vz = -b.vz * 0.45; b.vx *= 0.88; b.vy *= 0.88; emit('bounce'); } else b.vz = 0;
+      if (wx.patches.length) surfaceAt(b.x, b.y); else SURF_W = SURF_M = 0;
+      if (b.vz < -70 && SURF_W > 0.3) {   // drops in a puddle: it plugs with a splash
+        b.vz = 0; b.vx *= 0.4; b.vy *= 0.4; emit('splash', { x: b.x, y: b.y, big: 2 });
+      } else if (b.vz < -70) {
+        const k = wx.rebound - 0.25 * SURF_M, h = wx.skid - 0.3 * SURF_M;   // mud kills the bounce
+        b.vz = -b.vz * k; b.vx *= h; b.vy *= h; emit('bounce');
+        if (wx.wet > 0.3) emit('splash', { x: b.x, y: b.y, big: SURF_M > 0.3 ? 1 : 0 });
+      } else b.vz = 0;
     }
   }
-  const f = Math.exp(-(b.z > 0.5 ? AIR_FRICTION : GROUND_FRICTION) * dt);
+  let fr = b.z > 0.5 ? AIR_FRICTION : wx.fric;
+  if (b.z <= 0.5 && wx.patches.length) {   // rolling into standing water or mud, it dies
+    surfaceAt(b.x, b.y); fr += SURF_W * 7 + SURF_M * 2.2;
+    const inW = SURF_W > 0.25;
+    if (inW && !b.inWater && sp > 50) emit('splash', { x: b.x, y: b.y, big: sp > 160 ? 2 : 1 });
+    b.inWater = inW;
+  }
+  const f = Math.exp(-fr * dt);
   b.vx *= f; b.vy *= f;
   if (b.z === 0 && Math.hypot(b.vx, b.vy) < 3) { b.vx = 0; b.vy = 0; }
   if (G.state === 'halftime' || G.state === 'fulltime') { b.vx *= 0.95; b.vy *= 0.95; }
@@ -1994,6 +2185,7 @@ function step(inputs) {
   G.clock += dt; G.stateT += dt;
   if (G.state === 'play' || G.state === 'setpiece' || G.state === 'out') G.time += dt;   // stoppages for fouls don't run the clock
   if (G.state === 'setpiece') G.sp.t += dt;
+  updateWeather(dt);
   for (const h of G.humans) {
     const i = (inputs && inputs[h.src]) || {}, held = {}, down = {};
     for (const k of BUTTONS) { held[k] = !!i[k]; down[k] = held[k] && !h.prev[k]; }
@@ -2046,6 +2238,8 @@ function step(inputs) {
 root.Sim = {
   PS, PACE, W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D, DT, CHARGE_TIME, HALFTIME_LEN, FULLTIME_LEN, GOAL_LEN,
   newMatch, step, minute, teamRating, teamSheet, STAT_KEYS, TUNE, STYLES, styleLabel, get G() { return G; },
+  WEATHER, WEATHER_KINDS, pickWeather,
+  surface(x, y) { surfaceAt(x, y); return [SURF_W, SURF_M]; },   // water and mud underfoot, for the renderer
   rules: { callStop, sendOff },   // test hooks (headless benchmark / screenshots)
 };
 })(typeof window !== 'undefined' ? window : globalThis);

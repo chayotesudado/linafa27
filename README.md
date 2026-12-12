@@ -62,6 +62,19 @@ Every style is the same set of knobs (line height, pressing zone and counter-pre
 - `render.js`: stadium, crowd behaviour, officials, particles, the pixel-font HUD and banners. 640×400, 2 screen pixels per world unit.
 - `game.js`: input, synthesised sound and jingles, menus, the demo match, the main loop.
 
+## Weather
+Pick it in the menu, or leave it on Random (rainy-season odds: sunny 30%, overcast 20%, drizzle 20%, rain 18%, storm 12%). Its local name comes up at kick-off, and an icon sits by the clock.
+
+| Weather | Looks like | Plays like |
+|---|---|---|
+| Sunny (*soleado*) | Low afternoon sun: stand shadows on the pitch, shadows cast down-right | The game as it always was |
+| Overcast (*nublado*) | Flat grey light, soft shadows straight underneath, flags blowing | A breeze drifts high balls a little |
+| Drizzle (*pelo de gato*) | Fine rain, damp darker grass, splashes | The ball skids on and bounces lower, the odd heavy first touch, keepers spill a few |
+| Rain (*aguacero*) | Floodlights on (four faint shadows each), steady rain, puddles filling as the match goes on, ponchos and umbrellas in a thinner crowd | All that, plus: players slip turning hard at a sprint, change direction more slowly and slide further, the ball dies in puddles (the CPU chips it over them and dribbles round them), muddy kits after a slide |
+| Storm (*temporal*) | Wind-driven downpour, lightning and thunder, mud in the goalmouths and the centre circle, skid marks everywhere, kits caked by full time | Everything, harder: big puddles, mud kills the bounce, strong gusting wind on anything in the air |
+
+The weather lives in the sim (`WEATHER` in `sim.js`: wetness, wind, how fast the pitch soaks, puddles, mud); the look is `LIGHT` in `render.js`. Don't yank the stick round at full sprint in a storm.
+
 ## Rules
 - **Fouls:** a slide that takes the man before the ball, or a standing tackle through the back of him. From behind or late is worse.
 - **Advantage:** in their attacking half the ref waits a moment; if the fouled side keeps the ball, play on ("ADVANTAGE"). If they lose it within a couple of seconds, he brings it back for the free kick.

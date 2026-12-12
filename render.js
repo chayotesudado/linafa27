@@ -153,8 +153,22 @@ function makeAd(kind) {
   return c;
 }
 
+// ---------- light: one look per weather ----------
+// sun: the low afternoon sun (stand shadows on the pitch, shadows cast down-right); otherwise flat light under
+// cloud: soft shadows straight under everyone, or with the floodlights on (rain, storm) four faint ones each.
+// tint multiplies the whole picture (not the HUD); haze is the rain's grey veil over it.
+const LIGHT = {
+  sunny:    { sun: true,  shadows: 'sun',   tint: null,      haze: 0,    grass: ['#318a33', '#43a33f'] },
+  overcast: { sun: false, shadows: 'soft',  tint: '#d2cdda', haze: 0,    grass: ['#33803a', '#409246'] },
+  drizzle:  { sun: false, shadows: 'soft',  tint: '#bfbdd0', haze: 0.04, grass: ['#2d7c3a', '#3a8e43'] },
+  rain:     { sun: false, shadows: 'flood', tint: '#aaaac2', haze: 0.07, grass: ['#287640', '#338746'] },
+  storm:    { sun: false, shadows: 'flood', tint: '#9294b4', haze: 0.1,  grass: ['#246e3e', '#2e7e44'] },
+};
+
+let curLight = LIGHT.sunny;   // this match's (set in initFx)
+
 // ---------- stadium bake ----------
-function makePitch() {
+function makePitch(light) {
   const c = document.createElement('canvas');
   c.width = (W + PM * 2) * RS; c.height = (L + PM * 2) * RS;
   const g = c.getContext('2d');
@@ -163,22 +177,29 @@ function makePitch() {
   const r = rng(12345);
 
   // mown stripes with a dithered seam between them
-  const STR = 42, A = '#318a33', B = '#43a33f';
+  const STR = 42, [A, B] = light.grass;
   for (let y = -PM - STR, k = -3; y < L + PM; y += STR, k++) { g.fillStyle = (k & 1) ? A : B; R(-PM, y, W + PM * 2, STR); }
-  for (let y = -PM - STR, k = -3; y < L + PM; y += STR, k++) {
-    g.fillStyle = (k & 1) ? B : A;
-    const Y = Math.round((y + PM) * RS);
-    for (let x = 0; x < c.width; x += 2) { P(x + ((Y >> 1) & 1), Y, 1, 1); P(x + 1, Y + 1, 1, 1); }
-  }
   // faint cross-mow, so the stripes read as a checkerboard up close
   g.fillStyle = 'rgba(255,255,210,0.035)';
   for (let x = 0, k = 0; x < W; x += W / 8, k++) if (k & 1) R(x, -PM, W / 8, L + PM * 2);
-  // grass texture
-  for (let i = 0; i < c.width * c.height / 7; i++) {
-    const x = (r() * c.width) | 0, y = (r() * c.height) | 0, v = r();
-    g.fillStyle = v < 0.5 ? 'rgba(10,50,10,0.14)' : v < 0.85 ? 'rgba(220,255,160,0.08)' : 'rgba(0,40,0,0.22)';
-    P(x, y, 1, v > 0.9 ? 2 : 1);
+  // the seams and the grass texture are millions of single pixels: written straight into the image data
+  // (as fillRects they took most of a second to bake, and the pitch is baked again for each weather)
+  const id = g.getImageData(0, 0, c.width, c.height), d = id.data, cw = c.width, chh = c.height;
+  const set = (x, y, col) => { if (x < 0 || y < 0 || x >= cw || y >= chh) return; const i = (y * cw + x) * 4; d[i] = col[0]; d[i + 1] = col[1]; d[i + 2] = col[2]; };
+  const blend = (x, y, col, a) => { if (x < 0 || y < 0 || x >= cw || y >= chh) return; const i = (y * cw + x) * 4; d[i] += (col[0] - d[i]) * a; d[i + 1] += (col[1] - d[i + 1]) * a; d[i + 2] += (col[2] - d[i + 2]) * a; };
+  const cA = rgb(A), cB = rgb(B);
+  for (let y = -PM - STR, k = -3; y < L + PM; y += STR, k++) {
+    const col = (k & 1) ? cB : cA, Y = Math.round((y + PM) * RS);
+    for (let x = 0; x < cw; x += 2) { set(x + ((Y >> 1) & 1), Y, col); set(x + 1, Y + 1, col); }
   }
+  // grass texture
+  const N1 = [10, 50, 10], N2 = [220, 255, 160], N3 = [0, 40, 0];
+  for (let i = 0; i < cw * chh / 7; i++) {
+    const x = (r() * cw) | 0, y = (r() * chh) | 0, v = r();
+    const col = v < 0.5 ? N1 : v < 0.85 ? N2 : N3, a = v < 0.5 ? 0.14 : v < 0.85 ? 0.08 : 0.22;
+    blend(x, y, col, a); if (v > 0.9) blend(x, y + 1, col, a);
+  }
+  g.putImageData(id, 0, 0);
   // worn goalmouths
   for (const [cx, cy] of [[W / 2, 7], [W / 2, L - 7]]) for (let i = 0; i < 1600; i++) {
     const a = r() * Math.PI * 2, d = Math.sqrt(r()) * 24;
@@ -348,7 +369,7 @@ function drawGoal(g, ox, oy, top, t) {
   const gy = top ? oy : oy + L * RS;
   const R = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
   // the frame's shadow falls along the goal line, pushed right by the low sun (like the ball's)
-  R('rgba(6,24,20,0.38)', x0 + K, gy, x1 - x0 + Math.round(GOAL_H * 0.4) * K, K);
+  R('rgba(6,24,20,0.38)', x0 + K, gy, x1 - x0 + (curLight.sun ? Math.round(GOAL_H * 0.4) * K : K), K);
   const ny = top ? gy - D - H + 2 * K : gy - H;
   // the bulge animation for this goal, if one is playing (else column 0: the net at rest), blown up to the art grid
   const col = f >= 0 && f < NET_FRAMES ? f + 1 : 0;
@@ -359,17 +380,21 @@ function drawGoal(g, ox, oy, top, t) {
   R('#ffffff', x0, gy - H - 2 * K, x1 - x0 + 2 * K, K); R('#aeb3c0', x0, gy - H - K, x1 - x0 + 2 * K, K);
 }
 
-function drawFlags(g, ox, oy, t) {
+function drawFlags(g, ox, oy, t, G) {
   const K = 2, P = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  // the cloth streams downwind and flaps faster in a gale (with no wind it flies right, as it always did)
+  const w = wxOf(G), side = w.wx < 0 ? -1 : 1, rate = 7 + Math.abs(w.wx) * 0.5;
   for (const [cx, cy] of [[0, 0], [W, 0], [0, L], [W, L]]) {
     const X = Math.round(cx * RS) + ox, Y = Math.round(cy * RS) + oy, top = Y - 20 * K;
-    P('rgba(6,24,20,0.4)', X, Y - 1, 14, 3); P('rgba(6,24,20,0.4)', X + 14, Y, 8, 2);   // cast shadow, down-right
+    if (curLight.sun) { P('rgba(6,24,20,0.4)', X, Y - 1, 14, 3); P('rgba(6,24,20,0.4)', X + 14, Y, 8, 2); }   // cast shadow, down-right
+    else P('rgba(6,24,20,0.35)', X - 4, Y - 1, 9, 3);
     P('#16141c', X - K, top - K, 3 * K, 21 * K + K);
     P('#f2f2ea', X - K / 2, top, K, 20 * K); P('#b8b8b0', X + K / 2, top, 1, 20 * K);
-    const f = Math.floor(t * 7 + cx) % 3;
+    const f = Math.floor(t * rate + cx) % 3;
     const rows = [[6, 6, 5, 5], [5, 6, 6, 5], [4, 5, 6, 6]][f];
-    for (let i = -1; i <= 4; i++) P('#16141c', X + K, top + i * K, (rows[Math.max(0, Math.min(3, i))] + 1) * K, K);   // outline
-    rows.forEach((w, i) => { const c = i < 2 ? '#ff3a2a' : '#ffd400'; P(c, X + K, top + i * K, w * K, K); P(shade(c, 0.3), X + K, top + i * K, w * K, 1); });
+    const cx0 = wd => (side > 0 ? X + K : X - K - wd);   // the left edge of a run of cloth wd pixels wide (mirrored about the pole)
+    for (let i = -1; i <= 4; i++) { const wd = (rows[Math.max(0, Math.min(3, i))] + 1) * K; P('#16141c', cx0(wd), top + i * K, wd, K); }   // outline
+    rows.forEach((wr, i) => { const c = i < 2 ? '#ff3a2a' : '#ffd400', wd = wr * K; P(c, cx0(wd), top + i * K, wd, K); P(shade(c, 0.3), cx0(wd), top + i * K, wd, 1); });
   }
 }
 
@@ -522,7 +547,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
   // off screen: nothing to draw, and no sprite gets built for him
   if (X < -SP.AX * K || X > CW + SP.AX * K || Y < -(SP.SPR - SP.AY) * K || Y > CH + SP.AY * K + 8) return null;
   // only a few new sprites a frame: past that, show the last one he had for a frame or two
-  const shadowed = p.y < SHADE_Y || p.x < SHADE_X;   // feet in the stands' shadow
+  const shadowed = curLight.sun && (p.y < SHADE_Y || p.x < SHADE_X);   // feet in the stands' shadow (only when the sun's out)
   const sec = facingSec(fx, fy);
   let e = SP.playerSprite(p, pose, f, sec, extra, shadowed, spriteBudget > 0 || !p._lastSprite || !SP.live(p._lastSprite));
   if (e && e.made) { e.made = false; spriteBudget--; }
@@ -538,7 +563,14 @@ function drawPlayer(g, p, X, Y, G, clock) {
   }
   // bouncy runners spring an extra pixel off the ground on each stride (the hand-drawn frames can't show it)
   const bob = lk.run.bounce >= 1.4 && (pose === 'run' || pose === 'sprint' || pose === 'jog' || pose === 'dribble') && (f & 3) < 2 ? K : 0;
-  g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, Y - SP.AY * K - (p.jump > 0 ? 6 : 0) - bob, SP.SPR * K, SP.SPR * K);
+  const jy = Y - SP.AY * K - (p.jump > 0 ? 6 : 0) - bob;
+  // up to his ankles in a puddle: the feet are under the water, with a ring round them
+  const cut = p.wade > 0.3 && p.state === 'ok' && !(p.jump > 0) ? (p.wade > 0.6 ? 3 : 2) : 0;
+  if (cut) {
+    const sh = SP.AY + 1 - cut;
+    g.drawImage(e.img, e.sx, e.sy, SP.SPR, sh, X - SP.AX * K, jy, SP.SPR * K, sh * K);
+    const r = RING_F[1 + (Math.floor(clock * 6 + idx) & 1)]; g.drawImage(r, X - (r.width >> 1), Y - cut * K + 1 - (r.height >> 1));
+  } else g.drawImage(e.img, e.sx, e.sy, SP.SPR, SP.SPR, X - SP.AX * K, jy, SP.SPR * K, SP.SPR * K);
   return e;
 }
 
@@ -568,7 +600,7 @@ function shadowSprite(w, h, ang) {
 // baked light: the stands throw the low sun's shadow over the top and left of the pitch, and the
 // terraces darken toward the back under the roofs
 const SHADE_Y = 10, SHADE_X = 6;   // how far the stands' shadow reaches onto the pitch (world units)
-function makeShade() {
+function makeShade(light) {
   const c = document.createElement('canvas');
   c.width = (W + PM * 2) * RS; c.height = (L + PM * 2) * RS;
   const g = c.getContext('2d');
@@ -580,6 +612,7 @@ function makeShade() {
     band(-PM, -48 - d, W + PM, -46 - d, a); band(-PM, L + 46 + d, W + PM, L + 48 + d, a);
     band(-48 - d, -46, -46 - d, L + 46, a); band(W + 46 + d, -46, W + 48 + d, L + 46, a);
   }
+  if (!light.sun) return c;   // under cloud the stands throw no shadow
   // the sun's shadow from the top and left stands, with a dithered edge
   const S = 'rgba(8,16,40,0.28)';
   g.fillStyle = S;
@@ -617,7 +650,13 @@ function drawTiles(ctx, ts, X, Y) {
 }
 
 function initFx(G) {
-  Object.assign(fx, { looks: new Map(), G, last: G.clock, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, parts: [], netAnim: null, banner: null, label: null, shake: 0 });
+  Object.assign(fx, { looks: new Map(), G, last: G.clock, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, parts: [], netAnim: null, banner: null, label: null, shake: 0,
+    drops: [], decals: [], patchImg: new Map(), bolt: null });
+  const w = wxOf(G);
+  curLight = LIGHT[w.kind] || LIGHT.sunny;
+  fx.rain = makeRain(w);
+  // the weather's name (as they'd say it in San José) comes up as the teams line up
+  fx.label = { text: WX_NAMES[w.kind] || '', t0: G.clock + 0.5, dur: 2.6 };
   const mk = (name, kit, x, y, skin, hair) => ({ name, role: 'REF', kitOverride: kit, num: 0, idx: 0, skin, hair,
     x, y, vx: 0, vy: 0, fx: 0, fy: 1, anim: 0, state: 'ok', stateT: 0, jump: 0, kickAnim: 0, forcePose: null, linesman: name !== 'Ref' });
   // the ref wears black, or the first change kit that stands out from both teams' shirts (stripes included)
@@ -626,7 +665,7 @@ function initFx(G) {
   const refKit = REF_KITS.find(k => cols.every(c => far(k.shirt, c))) || REF_KITS[0];
   fx.officials = [mk('Ref', refKit, W / 2 + 40, L / 2 + 20, '#e0ac85', '#3a3a3a'),
     mk('Line A', LINESMAN_KIT, -5, L / 4, '#f1c9a5', '#7a4a22'), mk('Line B', LINESMAN_KIT, W + 5, L * 0.75, '#c68a5e', '#111111')];
-  if (!fx.pitch) { fx.pitch = tiles(makePitch()); fx.shade = tiles(makeShade()); }
+  if (fx.pitchKind !== w.kind) { fx.pitch = tiles(makePitch(curLight)); fx.shade = tiles(makeShade(curLight)); fx.pitchKind = w.kind; }
 }
 
 function moveOfficial(o, tx, ty, dt, sp, faceX) {
@@ -670,6 +709,7 @@ function updateFx(G, dt) {
   if (G.clock > fx.goalUntil) fx.goalTeam = -1;
   fx.shake = Math.max(0, fx.shake - dt * 10);
   for (const t of G.teams) for (const p of t.players) if (p.state === 'slide' && Math.random() < 0.6) turf(p.x, p.y, 1, p.fx, p.fy);
+  updateWeatherFx(G, dt);
   const parts = fx.parts;
   for (let i = parts.length - 1; i >= 0; i--) {
     const q = parts[i];
@@ -694,6 +734,313 @@ function confetti(team, end) {
   for (let i = 0; i < 160; i++) fx.parts.push({ conf: true, ph: Math.random() * 6, x: W / 2 + (Math.random() - 0.5) * 260, y: y0 + (Math.random() - 0.5) * 18,
     z: 20 + Math.random() * 60, vx: 0, vy: (end < 0 ? 1 : -1) * (6 + Math.random() * 14), vz: -5, life: 3 + Math.random() * 2,
     col: cols[i % cols.length], size: 2 });
+}
+
+// ---------- weather ----------
+// Everything here is drawn on the sprites' art grid (one art pixel = one world unit = SP.SCALE screen pixels)
+// or, for the rain itself, in screen pixels. The sim owns the weather (G.weather): how hard it rains, the
+// wind, and the patches of water and mud with their shapes and depth; this only draws them.
+const K2 = 2;                                   // screen pixels per art pixel (= SP.SCALE, which loads later)
+const abgr = (hex, a) => { const [r, g, b] = rgb(hex); return ((Math.round(a * 255) << 24) | (b << 16) | (g << 8) | r) >>> 0; };
+const WX_NAMES = { sunny: 'SOLEADO', overcast: 'NUBLADO', drizzle: 'PELO DE GATO', rain: 'AGUACERO', storm: 'TEMPORAL' };
+const noWeather = { kind: 'sunny', cfg: { rain: 0, wind: 0 }, patches: [], wet: 0, rain: 0, wx: 0, wy: 0, gust: 1, soak: 0 };
+const wxOf = G => (G && G.weather) || noWeather;
+
+// a patch of standing water or churned mud, at one of 16 sizes as it grows (drawn again only when it grows)
+const PATCH_STAGES = 16;
+const PAL_WATER = { bank: abgr('#34444f', 0.92), lip: abgr('#a9bccb', 0.92), deep: abgr('#495d70', 0.92), base: abgr('#5a7389', 0.9),
+  sky: abgr('#879eb1', 0.9), glint: abgr('#e2ecf2', 0.95), rimMud: abgr('#5c4930', 0.7), rimGrass: abgr('#285a2a', 0.45) };
+const PAL_MUD = { base: abgr('#6a4b2e', 0.96), dark: abgr('#54391f', 0.96), clod: abgr('#8c6a43', 0.97), under: abgr('#3f2b18', 0.96),
+  edge: abgr('#4f5328', 0.8), pool: abgr('#5c6c79', 0.9), shine: abgr('#a9b6c0', 0.95), stud: abgr('#46301b', 0.96), spat: abgr('#5c4630', 0.55) };
+function patchImage(pt) {
+  const st = Math.round(pt.scale * PATCH_STAGES);
+  if (!st) return null;
+  let e = fx.patchImg.get(pt);
+  if (e && e.st === st) return e;
+  const s = st / PATCH_STAGES, ext = Math.ceil(pt.ext * s) + 4, n = ext * 2 + 1;
+  const c = document.createElement('canvas'); c.width = c.height = n;
+  const g = c.getContext('2d'), img = g.createImageData(n, n), px = new Uint32Array(img.data.buffer);
+  const h = (x, y, k) => hash3(x * 7 + k, y * 13 - k, pt.seed) / 4294967296;
+  // a lumpy edge: the ellipse distance nudged by a coarse noise, so it isn't a perfect oval
+  const lump = (x, y) => {
+    const gx = Math.floor(x / 4), gy = Math.floor(y / 4), fx_ = x / 4 - gx, fy_ = y / 4 - gy;
+    const v = (a, b) => h(a, b, 99);
+    return (v(gx, gy) * (1 - fx_) + v(gx + 1, gy) * fx_) * (1 - fy_) + (v(gx, gy + 1) * (1 - fx_) + v(gx + 1, gy + 1) * fx_) * fy_ - 0.5;
+  };
+  const q = (x, y) => {
+    const X = x - ext, Y = y - ext; let m = 9;
+    for (const [ox, oy, rx, ry] of pt.parts) { const u = (X - ox * s) / (rx * s), v = (Y - oy * s) / (ry * s); m = Math.min(m, u * u + v * v); }
+    return m + lump(x, y) * 0.35;
+  };
+  const water = pt.kind === 'water', P = water ? PAL_WATER : PAL_MUD, deepMud = pt.level > 0.6;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const qq = q(x, y), r = h(x, y, 1);
+    let col = 0;
+    if (water) {
+      if (qq < 1) {
+        const e = 1 - qq;
+        if (q(x, y - 1) >= 1 || q(x, y - 2) >= 1) col = P.bank;                  // the far bank's shadow on the water
+        else if (q(x, y + 1) >= 1) col = P.lip;                                  // the near edge catches the sky
+        else if (r < 0.012 && e > 0.25) col = P.glint;
+        else if (((x * 2 + y * 3 + (pt.seed & 15)) % 13) < 2 && e > 0.2 && lump(x * 3, y * 3) > 0.05) col = P.sky;   // broken streaks of reflected sky
+        else col = e > 0.45 ? P.deep : P.base;
+      } else if (qq < 1.3 && r < (qq < 1.15 ? 0.8 : 0.35)) col = r < 0.45 ? P.rimMud : P.rimGrass;   // wet, trodden rim
+    } else {
+      if (qq < 1) {
+        const e = 1 - qq;
+        if (e < 0.16) col = r < 0.55 ? P.edge : 0;                                // ragged where it meets the grass
+        else if (deepMud && e > 0.5 && lump(x * 2, y * 2) > 0.22) col = r < 0.06 ? P.shine : P.pool;   // water lying in it
+        else if (r < 0.07) col = P.clod;                                         // a clod, lit on top...
+        else if (h(x, y - 1, 1) < 0.07 && h(x, y - 1, 1) >= 0) col = P.under;   // ...with its shadow under it
+        else if (x % 5 === 0 && y % 3 === 0 && r < 0.4) col = P.stud;            // stud marks
+        else if (deepMud && r > 0.99) col = P.shine;
+        else col = (x + y) & 1 && r < 0.6 ? P.dark : P.base;
+      } else if (qq < 1.25 && r < 0.22) col = P.spat;                            // spatter round it
+    }
+    if (col) px[y * n + x] = col;
+  }
+  g.putImageData(img, 0, 0);
+  e = { st, c, ext };
+  fx.patchImg.set(pt, e);
+  return e;
+}
+function drawPatches(ctx, G, ox, oy) {
+  for (const pt of wxOf(G).patches) {
+    const e = patchImage(pt); if (!e) continue;
+    const X = Math.round((pt.x - e.ext) * RS) + ox, Y = Math.round((pt.y - e.ext) * RS) + oy, n = e.c.width * K2;
+    if (X > CW || Y > CH || X + n < 0 || Y + n < 0) continue;
+    ctx.drawImage(e.c, X, Y, n, n);
+  }
+}
+
+// tiny pixel animations: a raindrop landing on grass, and a ripple ring on water
+function frames(rowsList, col) {
+  return rowsList.map((rows, i) => {
+    const c = document.createElement('canvas'); c.width = rows[0].length * K2; c.height = rows.length * K2;
+    const g = c.getContext('2d'); g.fillStyle = col[i] || col[col.length - 1];
+    rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] !== '.') g.fillRect(x * K2, y * K2, K2, K2); });
+    return c;
+  });
+}
+const SPLASH_F = frames([['...', '.w.', '...'], ['w.w', '.w.', '...'], ['w...w', '.....', '..w..'], ['.w.w.', 'w...w', '.....']],
+  ['rgba(226,236,246,0.9)', 'rgba(226,236,246,0.85)', 'rgba(226,236,246,0.6)', 'rgba(226,236,246,0.32)']);
+const RING_F = frames([['.w.', 'w.w', '.w.'], ['.www.', 'w...w', '.www.'], ['..www..', 'w.....w', '..www..'], ['..wwwww..', 'w.......w', '..wwwww..']],
+  ['rgba(214,228,238,0.85)', 'rgba(214,228,238,0.7)', 'rgba(214,228,238,0.5)', 'rgba(214,228,238,0.28)']);
+const SPLASH_FPS = 16;
+
+// the rain itself: three layers of streaks tiled over the screen, near ones longer, brighter and faster,
+// slanted with the wind and drifting with the camera a little (the far layer is the finer one)
+function makeRain(w) {
+  const r = w.cfg.rain; if (!r) return null;
+  const slant = clamp(w.dirX * w.cfg.wind / 22, -0.55, 0.55), drizzle = r < 0.4;
+  const R = rng(4242);
+  // (a drizzle is finer: thin, short, faint streaks, falling slowly, but lots of them)
+  const spec = drizzle ? [   // tile w, h, drops per tile, length px, thickness px, colour, speed px/s, parallax
+    [331, 211, 70, 4, 1, 'rgba(206,218,236,0.3)', 300, 0.5],
+    [359, 229, 40, 6, 1, 'rgba(218,228,244,0.38)', 460, 0.8],
+    [383, 241, 8, 8, 1, 'rgba(232,240,255,0.42)', 620, 1.1],
+  ] : [
+    [331, 211, 80 * r + 10, 4, 1, 'rgba(200,214,234,0.38)', 300, 0.5],
+    [359, 229, 46 * r + 4, 8, 2, 'rgba(214,226,244,0.42)', 520, 0.8],
+    [383, 241, 20 * r, 14, 2, 'rgba(232,240,255,0.5)', 800, 1.1],
+  ];
+  return spec.filter(q => q[2] >= 1).map(([tw, th, cnt, len, thick, col, speed, par]) => {
+    const c = document.createElement('canvas'); c.width = tw; c.height = th;
+    const g = c.getContext('2d'); g.fillStyle = col;
+    for (let i = 0; i < cnt; i++) {
+      const x0 = Math.floor(R() * tw / 2) * 2, y0 = Math.floor(R() * th / 2) * 2;
+      for (let k = 0; k < len; k += 2) {
+        // each piece wraps round the tile's edges, so the tiles join up seamlessly
+        const x = ((x0 + Math.round(k * slant / 2) * 2) % tw + tw) % tw, y = (y0 + k) % th;
+        g.fillRect(x, y, thick, 2); if (x + thick > tw) g.fillRect(x - tw, y, thick, 2);
+      }
+    }
+    return { c, w: tw, h: th, speed, par, slant, off: R() * th };
+  });
+}
+function drawRain(ctx, w) {
+  const vis = clamp(w.rain / (w.cfg.rain || 1), 0.4, 1.2);   // showers come and go
+  ctx.save(); ctx.globalAlpha = Math.min(1, 0.55 + 0.45 * vis);
+  for (const L of fx.rain) {
+    let oy = L.off - cam.y * RS * L.par, ox = L.off * L.slant - cam.x * RS * L.par;
+    oy = ((Math.round(oy / 2) * 2) % L.h + L.h) % L.h; ox = ((Math.round(ox / 2) * 2) % L.w + L.w) % L.w;
+    for (let y = oy - L.h; y < CH; y += L.h) for (let x = ox - L.w; x < CW; x += L.w) ctx.drawImage(L.c, x, y);
+  }
+  ctx.restore();
+}
+
+// floodlit shadows: one faint shadow thrown away from each corner pylon, darkest where they cross under him
+const floodCache = {};
+function floodShadow(len, wid) {
+  const key = len + 'x' + wid; if (floodCache[key]) return floodCache[key];
+  const n = Math.ceil(len * 2 + 6), c = document.createElement('canvas'); c.width = n; c.height = Math.ceil(n * 0.6);
+  const g = c.getContext('2d'), cx = n / 2, cy = c.height / 2;
+  const dirs = [[0.86, 0.5], [-0.86, 0.5], [0.86, -0.5], [-0.86, -0.5]];
+  for (let y = 0; y < c.height; y++) for (let x = 0; x < n; x++) {
+    const px = x + 0.5 - cx, py = (y + 0.5 - cy) * 1.6;
+    let k = 0;
+    for (const [dx, dy] of dirs) {
+      const along = px * dx + py * dy, side = -px * dy + py * dx;
+      if (along > -1.5 && along < len && Math.abs(side) < wid * (1 - along / len * 0.4)) k++;
+    }
+    if (Math.hypot(px, py * 0.8) < wid * 1.3) k = Math.max(k, 3);   // where his feet meet the ground
+    if (!k || (k === 1 && (x + y) % 2)) continue;
+    g.fillStyle = `rgba(6,24,20,${[0, 0.2, 0.3, 0.38, 0.44][Math.min(k, 4)]})`; g.fillRect(x, y, 1, 1);
+  }
+  return (floodCache[key] = c);
+}
+
+// a skid mark left on the pitch by a slide, a dive or a slip: crushed wet grass, or a gouge in the mud
+function addDecal(x0, y0, x1, y1, mud) {
+  if (fx.replay) return;   // (a replayed slide has already left its mark)
+  const d = Math.hypot(x1 - x0, y1 - y0); if (d < 4) return;
+  const minX = Math.floor(Math.min(x0, x1)) - 4, minY = Math.floor(Math.min(y0, y1)) - 4;
+  const c = document.createElement('canvas'); c.width = Math.ceil(Math.abs(x1 - x0)) + 9; c.height = Math.ceil(Math.abs(y1 - y0)) + 9;
+  const g = c.getContext('2d'), R = rng(hash3(x0 | 0, y0 | 0, x1 | 0));
+  const core = mud ? 'rgba(84,57,31,0.8)' : 'rgba(24,70,30,0.42)', dark = mud ? 'rgba(60,40,22,0.85)' : 'rgba(20,60,26,0.5)',
+    edge = mud ? 'rgba(108,78,48,0.55)' : 'rgba(30,84,34,0.26)';
+  const nx = -(y1 - y0) / d, ny = (x1 - x0) / d;
+  // body-wide: a dark groove down the middle (his heel), churned either side, widest just before he stopped
+  const done = new Set();
+  const dot = (x, y, col) => { const X = Math.round(x), Y = Math.round(y), k = X + ',' + Y; if (done.has(k)) return; done.add(k); g.fillStyle = col; g.fillRect(X, Y, 1, 1); };
+  for (let t = 0; t <= d; t += 0.5) {
+    const k = t / d, w = 2.6 * (0.45 + Math.min(k * 3, 1) * 0.55) * (k > 0.88 ? (1 - k) / 0.12 * 0.7 + 0.3 : 1);
+    const x = x0 + (x1 - x0) * k - minX, y = y0 + (y1 - y0) * k - minY;
+    dot(x, y, dark);
+    for (let o = 1; o <= w; o++) for (const sd of [-1, 1]) {
+      const r = R(); if (o > w - 1 && r < 0.4) continue;   // a ragged outer edge
+      dot(x + nx * o * sd, y + ny * o * sd, o > w - 1 ? edge : core);
+    }
+  }
+  if (mud) { g.fillStyle = 'rgba(140,106,67,0.9)'; for (let i = 0; i < 3; i++) g.fillRect(Math.round(x1 - minX + (R() - 0.5) * 5), Math.round(y1 - minY + (R() - 0.5) * 4), 1, 1); }   // the mud pushed up at the end
+  fx.decals.push({ c, x: minX, y: minY });
+  if (fx.decals.length > 60) fx.decals.shift();
+}
+function drawDecals(ctx, ox, oy) {
+  for (const dc of fx.decals) {
+    const X = Math.round(dc.x * RS) + ox, Y = Math.round(dc.y * RS) + oy;
+    if (X > CW || Y > CH || X + dc.c.width * K2 < 0 || Y + dc.c.height * K2 < 0) continue;
+    ctx.drawImage(dc.c, X, Y, dc.c.width * K2, dc.c.height * K2);
+  }
+}
+
+const WATER_DROPS = ['#d4e2ee', '#a8bccb', '#eef4f8'], MUD_CLODS = ['#5a4026', '#6e5034', '#4a3320'];
+function spray(x, y, n, cols, up, dx, dy) {
+  for (let i = 0; i < n; i++) fx.parts.push({ x: x + (Math.random() - 0.5) * 3, y: y + (Math.random() - 0.5) * 2, z: 0.5,
+    vx: (dx || 0) * 30 + (Math.random() - 0.5) * 55, vy: (dy || 0) * 30 + (Math.random() - 0.5) * 40, vz: (up || 40) * (0.6 + Math.random() * 0.8),
+    life: 0.5 + Math.random() * 0.3, col: cols[(Math.random() * cols.length) | 0], size: Math.random() < 0.25 ? 2 : 1 });
+}
+function ripple(x, y) { if (fx.drops.length < 160) fx.drops.push({ x, y, t0: fx.last, ring: true }); }
+
+// the weather's part of a frame's update: splashes, muddy kits, skid marks, the rain's drift
+function updateWeatherFx(G, dt) {
+  const w = wxOf(G), b = G.ball, wet = w.wet, storm = w.kind === 'storm';
+  if (fx.rain) for (const L of fx.rain) L.off += L.speed * dt * (0.75 + 0.35 * (w.gust || 1));
+  // raindrops landing in view: a little crown on the grass, a ring on a puddle
+  if (w.rain > 0) {
+    let n = w.rain * 150 * dt;
+    while (n > 0 && fx.drops.length < 160) {
+      if (n < 1 && Math.random() > n) break;
+      n--;
+      const x = cam.x + (Math.random() - 0.5) * (VW + 20), y = cam.y + (Math.random() - 0.5) * (VH + 20);
+      if (x < -26 || x > W + 26 || y < -36 || y > L + 36) continue;   // (not on the fans' heads)
+      const ring = w.patches.length > 0 && S.surface(x, y)[0] > 0.15;
+      fx.drops.push({ x, y, t0: fx.last, ring });
+    }
+  }
+  for (let i = fx.drops.length - 1; i >= 0; i--) if (fx.last - fx.drops[i].t0 > 4 / SPLASH_FPS) fx.drops.splice(i, 1);
+  if (wet < 0.3) return;
+  // the ball skimming over the wet grass throws up a spray behind it
+  const bs = Math.hypot(b.vx, b.vy);
+  if (!b.owner && b.z < 0.6 && bs > 110 && Math.random() < dt * bs / 14) spray(b.x, b.y, 1, WATER_DROPS, 25, -b.vx / bs * 0.5, -b.vy / bs * 0.5);
+  const people = G.teams[0].players.concat(G.teams[1].players, fx.officials);
+  if (w.patches.length) for (const o of fx.officials) [o.wade, o.mud] = S.surface(o.x, o.y);   // (the sim does the players)
+  for (const p of people) {
+    const spd = Math.hypot(p.vx, p.vy);
+    // feet in the water: splashing and rings; in the mud: clods flicked up
+    if (p.wade > 0.15 && spd > 15 && Math.random() < dt * spd / 22) { spray(p.x, p.y, 2, WATER_DROPS, 35); if (Math.random() < 0.4) ripple(p.x, p.y + 1); }
+    else if (p.mud > 0.3 && spd > 40 && Math.random() < dt * spd / 40) spray(p.x, p.y, 1, MUD_CLODS, 30);
+    else if (spd > 60 && Math.random() < dt * spd * wet / 70) spray(p.x, p.y, 1, WATER_DROPS, 18);
+    // mud on the kit: a slide, a fall or a dive in the wet; in a storm, just running about
+    let m = (p.mud || 0) * spd * dt * 0.012 + (p.wade || 0) * spd * dt * 0.004 + (storm ? spd * dt * 0.00012 : 0);
+    if (p.state === 'slide') m += dt * (storm ? 2.2 : 1.1);
+    else if (p.state === 'dive') m += dt * (storm ? 1.8 : 0.9);
+    else if (p.state === 'down') m += dt * (storm ? 0.9 : 0.45);
+    if (m > 0 && !fx.replay) { p._mudAmt = Math.min(3.2, (p._mudAmt || 0) + m); p._mudLv = Math.min(3, Math.floor(p._mudAmt)); }
+    // skid marks from slides and dives
+    const skid = p.state === 'slide' || p.state === 'dive';
+    if (skid && !p._skid) { p._skid = { x: p.x, y: p.y }; if (p.state === 'slide') spray(p.x, p.y, 6, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 45, p.fx, p.fy); }
+    else if (!skid && p._skid) {
+      const mud = storm || (p.mud || 0) > 0.2 || S.surface(p._skid.x, p._skid.y)[1] > 0.2;
+      addDecal(p._skid.x, p._skid.y + 1, p.x, p.y + 1, mud); p._skid = null;
+    }
+    if (skid && Math.random() < dt * 25) spray(p.x, p.y, 1, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 35, p.fx, p.fy);
+  }
+}
+
+// lightning: the picture whites out, dips, flashes again and fades (and the thunder comes a moment later)
+function flashLevel(t) {
+  const bt = fx.bolt; if (!bt) return 0;
+  const a = t - bt.t0, k = 0.5 + 0.5 * bt.near;
+  if (a < 0) return 0;
+  if (a > 0.6) { fx.bolt = null; return 0; }
+  return k * (a < 0.05 ? 1 : a < 0.1 ? 0.15 : a < 0.17 ? 0.85 : 0.85 * (1 - (a - 0.17) / 0.43));
+}
+// the sky's light over the picture: the grey of the day, the rain's veil, the rain, the lightning
+function drawSky(ctx, G, t) {
+  const L_ = curLight, w = wxOf(G), fl = flashLevel(t);
+  if (L_.tint && fl < 0.4) {
+    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = L_.tint; ctx.fillRect(0, 0, CW, CH); ctx.globalCompositeOperation = 'source-over';
+  }
+  if (L_.haze) { ctx.fillStyle = `rgba(186,196,212,${(L_.haze * (0.6 + 0.4 * w.rain / (w.cfg.rain || 1))).toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+  if (fx.rain) drawRain(ctx, w);
+  if (fl > 0) { ctx.fillStyle = `rgba(236,242,255,${(fl * 0.6).toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+}
+
+// fans' umbrellas: a domed canopy in two colours (or, in a storm, now and then blown inside out)
+const brollyCache = new Map();
+function brolly(c1, c2, inv) {
+  const key = c1 + c2 + inv; let c = brollyCache.get(key); if (c) return c;
+  const rows = inv
+    ? ['o.............o', 'oa...........ao', '.oaA.......Aao.', '..oaAa...aAao..', '...ooaAoAaoo...', '......ooo......', '.......o.......', '.......o.......']
+    : ['.....ooooo.....', '...ooaAaAaoo...', '..oaAaAaAaAao..', '.oaAaAaAaAaAao.', 'oaAaAaAaAaAaAao', 'ooo.ooo.ooo.ooo', '.......o.......', '.......o.......'];
+  c = document.createElement('canvas'); c.width = 15; c.height = rows.length;
+  const g = c.getContext('2d'), pal = { o: OUTLINE, a: c1, A: c2 };
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] !== '.') {
+    // panels: two columns of each colour; lit from the upper left
+    let col = r[x] === 'o' ? OUTLINE : Math.floor((x + 1) / 2) % 2 ? c1 : c2;
+    if (r[x] !== 'o' && x > 8) col = shade(col, -0.22);
+    g.fillStyle = col; g.fillRect(x, y, 1, 1);
+  } });
+  brollyCache.set(key, c);
+  return c;
+}
+const BROLLY_COLS = [['#e02828', '#f2f2ea'], ['#2a5ad8', '#f2f2ea'], ['#22222e', '#3a3a48'], ['#f0c020', '#2a9a44'], ['#d23cc8', '#ffd21a'], ['#14b4a0', '#f2f2ea']];
+const PONCHO_COLS = ['#f2d43a', '#dfe6ee', '#3a8ad8', '#d83a3a', '#3ac06a', '#ff8a1a'];
+// how the weather thins the crowd and dresses it: share of empty seats, ponchos (hood up), umbrellas
+const CROWD_WX = { sunny: [0, 0, 0], overcast: [0.05, 0.03, 0.02], drizzle: [0.1, 0.15, 0.12], rain: [0.2, 0.4, 0.16], storm: [0.36, 0.55, 0.09] };
+
+// the HUD's weather icon, by the clock: 13x9 pixels at the HUD's 2x, two frames for falling drops
+const WX_ICON = {
+  sunny: ['......y......', '..y...y...y..', '....ooooo....', '...oYYYYyo...', 'yy.oYYYYyo.yy', '...oYyyyyo...', '....ooooo....', '..y...y...y..', '......y......'],
+  overcast: ['.............', '.....ooo.....', '...ooWWWoo...', '..oWWWWWWWoo.', '.oWWWWWWWWWWo', 'oWWWWWWWWWWgo', 'oWgggggggggo.', '.ooooooooooo.', '.............'],
+  drizzle: ['.....ooo.....', '...ooWWWoo...', '..oWWWWWWWoo.', '.oWWWWWWWWWgo', '.oWggggggggo.', '..oooooooooo.', '.............', '...b....b....', '.............'],
+  rain: ['.....ooo.....', '...ooGGGoo...', '..oGGGGGGGoo.', '.oGGGGGGGGGdo', '.oGddddddddo.', '..oooooooooo.', '..b..b..b..b.', '.b..b..b..b..', '.............'],
+  storm: ['.....ooo.....', '...ooDDDoo...', '..oDDDDDDDoo.', '.oDDDDDDDDDdo', '.oDddYdddddo.', '..ooYYoooooo.', '..b.YY..b..b.', '.b..Y..b..b..', '...Y.........'],
+};
+const WX_ICON_PAL = { o: '#14101c', y: '#ffd83a', Y: '#fff07a', W: '#eef0f6', g: '#aab2c4', G: '#9aa4b8', d: '#6a7488', D: '#5a6276', b: '#6ac8ff', ' ': '#5a6276' };
+const wxIconCache = {};
+function wxIcon(kind, f) {
+  const key = kind + f; if (wxIconCache[key]) return wxIconCache[key];
+  const rows = WX_ICON[kind], c = document.createElement('canvas'); c.width = 26; c.height = 18;
+  const g = c.getContext('2d');
+  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) {
+    const ch = r[x]; if (ch === '.') continue;
+    let yy = y;
+    if (ch === 'b' && f) yy = y + (y >= 7 ? -1 : 1);   // the drops fall a pixel between frames
+    g.fillStyle = WX_ICON_PAL[ch]; g.fillRect(x * 2, yy * 2, 2, 2);
+  } });
+  return (wxIconCache[key] = c);
 }
 
 // bright, mixed crowd colours (plus each team's kit, see fanLook)
@@ -747,6 +1094,15 @@ function fanLook(h, G, away) {
   const scarf = kit && (h >>> 24) % 3 === 0 ? [kit.shirt, alt] : null;
   l = { side, shirt, stripes, pants: FAN_PANTS[(h >>> 14) % FAN_PANTS.length], skin: FAN_SKIN[(h >>> 12) % FAN_SKIN.length],
     hair: FAN_HAIR[(h >>> 4) % FAN_HAIR.length], hairStyle: (h >>> 17) % 6, hat, scarf, away, empty: h % 29 === 0 };
+  // the weather keeps some at home, puts others in a plastic poncho with the hood up, and gets the umbrellas out
+  const [empty, poncho, brol] = CROWD_WX[wxOf(G).kind] || CROWD_WX.sunny;
+  const u = k => (hash3(h, k, 77) % 1000) / 1000;
+  if (u(1) < empty) l.empty = true;
+  if (u(2) < poncho) { l.shirt = l.hat = PONCHO_COLS[(h >>> 11) % PONCHO_COLS.length]; l.stripes = null; }
+  if (u(3) < brol) {
+    const cols = kit && u(4) < 0.4 ? [kit.shirt, alt] : BROLLY_COLS[(h >>> 6) % BROLLY_COLS.length];
+    l.brolly = brolly(cols[0], cols[1], wxOf(G).kind === 'storm' && u(5) < 0.25);
+  }
   l.key = [shirt, stripes, l.pants, l.skin, l.hair, l.hairStyle, hat, scarf && scarf.join(), away].join('|');
   fx.looks.set(h, l);
   return l;
@@ -793,6 +1149,10 @@ function drawCrowd(g, G, ox, oy, t) {
     const K = SP.SCALE, hop = (state === 'cheer' || state === 'wave' || state === 'scarf') && f ? K : 0;
     const X = Math.round(wx * RS) + ox, Y = Math.round(wy * RS) + oy - hop;
     g.drawImage(e.img, e.sx, e.sy, SP.FW, SP.FH, X - SP.FX * K, Y - SP.FY * K, SP.FW * K, SP.FH * K);
+    if (look.brolly) {   // held over the head: the canopy's rim just clears the hair
+      const seated = state === 'sit' || state === 'lean' || state === 'sad', u = look.brolly;
+      g.drawImage(u, X - 8 * K, Y - (seated ? 25 : 27) * K, u.width * K, u.height * K);
+    }
     if (state !== 'sit' && Math.random() < 0.0006 + fx.ex * 0.002) { g.fillStyle = '#ffffff'; g.fillRect(X - 3, Y - 34, 6, 6); }   // camera flash
   });
 }
@@ -822,6 +1182,18 @@ function event(e, G) {
     case 'out': if (e.data === 'goalkick') despair(G, 1.8); break;                            // wide or over
     case 'catch': despair(G, 1.4); { const k = b.owner; if (k) k._catchT = G.clock + 0.35; } break;
     case 'crowdball': fx.ex = Math.min(1, fx.ex + 0.2); fx.exHold = 1; break;   // the crowd enjoys catching one
+    case 'lightning': fx.bolt = { t0: G.clock, near: e.data.near }; break;
+    case 'splash': {   // the ball landing in or skimming through a puddle (big 2), into mud, or bouncing on wet grass
+      const d = e.data, inWater = S.surface(d.x, d.y)[0] > 0.15, mud = !inWater && S.surface(d.x, d.y)[1] > 0.2;
+      spray(d.x, d.y, [3, 7, 14][d.big], mud ? MUD_CLODS : WATER_DROPS, [25, 45, 70][d.big], b.vx / 400, b.vy / 400);
+      if (inWater) { ripple(d.x, d.y); if (d.big > 1) ripple(d.x + 3, d.y + 1); }
+      break;
+    }
+    case 'slip': {   // feet gone on the wet: a skid and a splash
+      const p = e.data;
+      if (p) { spray(p.x, p.y, 6, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 40, p.vx / 100, p.vy / 100); addDecal(p.x - p.vx * 0.2, p.y + 1 - p.vy * 0.2, p.x + p.vx * 0.12, p.y + 1 + p.vy * 0.12, wxOf(G).kind === 'storm' || p.mud > 0.2); }
+      break;
+    }
     case 'board': if (e.data > 60) fx.shake = Math.max(fx.shake, 1); break;
     case 'shot': fx.ex = Math.min(1, fx.ex + 0.35); fx.exHold = 1.2; fx.shooter = b.lastTouch; fx.shotT = G.clock; break;
     case 'save': case 'post':
@@ -906,6 +1278,8 @@ function drawHud(g, G, humanColors, t) {
   const cx = x + w + 10;
   panel(g, cx, y, textWidth("90'", sc) + 12, 22);
   drawText(g, `${S.minute()}'`, cx + 6, y + 4, { sc, col: GOLD, out: '#080c1e' });
+  const ix = cx + textWidth("90'", sc) + 22;
+  panel(g, ix, y, 30, 22); g.drawImage(wxIcon(wxOf(G).kind, Math.floor(t * 4) & 1), ix + 2, y + 2);
   G.humans.forEach((h, i) => {
     if (!h.player) return;
     const p = h.player, name = p.name.split(' ').slice(-1)[0];
@@ -1007,7 +1381,8 @@ function draw(ctx, G, humanColors) {
   const ox = Math.round(CW / 2 - cam.x * RS) + jx, oy = Math.round(CH / 2 - cam.y * RS) + jy;
   ctx.fillStyle = '#2a2c3a'; ctx.fillRect(0, 0, CW, CH);
   mark('fx');
-  drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS); mark('pitch');
+  drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS);
+  drawDecals(ctx, ox, oy); drawPatches(ctx, G, ox, oy); mark('pitch');   // (skid marks go under the water)
   drawCrowd(ctx, G, ox, oy, t); mark('crowd');
   drawGoal(ctx, ox, oy, true, t);
   drawTiles(ctx, fx.shade, ox - PM * RS, oy - PM * RS); mark('pitch');
@@ -1015,10 +1390,16 @@ function draw(ctx, G, humanColors) {
 
   const players = G.teams[0].players.concat(G.teams[1].players);
   const people = players.concat(G.offPitch || [], fx.officials);
+  const smode = curLight.shadows;
   for (const p of people) {
     const lying = p.state !== 'ok';
-    const s = lying ? shadowSprite(38, 8, 0.12) : shadowSprite(26, 7, 0.3);   // cast down-right
-    ctx.drawImage(s, SX(p.x) - (lying ? 16 : 7), SY(p.y) - (lying ? 4 : 5));
+    if (smode === 'sun') {
+      const s = lying ? shadowSprite(38, 8, 0.12) : shadowSprite(26, 7, 0.3);   // cast down-right
+      ctx.drawImage(s, SX(p.x) - (lying ? 16 : 7), SY(p.y) - (lying ? 4 : 5));
+    } else {   // under cloud a soft pool straight under him; under the floodlights a faint shadow toward each corner
+      const s = lying ? shadowSprite(36, 8, 0) : smode === 'flood' ? floodShadow(15, 3.2) : shadowSprite(20, 6, 0);
+      ctx.drawImage(s, SX(p.x) - (s.width >> 1), SY(p.y) - (s.height >> 1));
+    }
   }
   // ball position (in hands for keeper / throw-ins)
   let bx = b.x, by = b.y, bz = b.z;
@@ -1028,7 +1409,12 @@ function draw(ctx, G, humanColors) {
     bx = o.x - o.fx * back; by = o.y - o.fy * back + 0.5; bz = o._windup ? 19 : 21;
   }
   const bs = shadowSprite(bz > 10 ? 9 : 13, 4);
-  ctx.drawImage(bs, SX(bx) - (bs.width >> 1) + Math.round(bz * 0.4), SY(by) - 2);
+  ctx.drawImage(bs, SX(bx) - (bs.width >> 1) + (curLight.sun ? Math.round(bz * 0.4) : 0), SY(by) - 2);
+  // raindrops landing, and rings on the puddles
+  for (const d of fx.drops) {
+    const fr = d.ring ? RING_F : SPLASH_F, f = Math.floor((fx.last - d.t0) * SPLASH_FPS); if (f < 0 || f >= fr.length) continue;
+    const c = fr[f]; ctx.drawImage(c, SX(d.x) - (c.width >> 1), SY(d.y) - (c.height >> 1));
+  }
   for (const q of fx.parts) if (!q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), q.size, q.size); }
 
   const ents = people.map(p => ({ y: p.y, p }));
@@ -1038,7 +1424,10 @@ function draw(ctx, G, humanColors) {
   for (const e of ents) {
     if (e.ball) {
       const c = ballSprites[Math.floor(b.roll / 2.2) % 4];
-      ctx.drawImage(c, SX(bx) - (c.width >> 1), SY(by) - Math.round(bz * RS) - c.height + 1);
+      const wet = bz < 1 && wxOf(G).patches.length ? S.surface(bx, by)[0] : 0, cut = wet > 0.3 ? 2 * K2 : 0;   // sitting in a puddle
+      const X = SX(bx) - (c.width >> 1), Y = SY(by) - Math.round(bz * RS) - c.height + 1;
+      ctx.drawImage(c, 0, 0, c.width, c.height - cut, X, Y, c.width, c.height - cut);
+      if (cut) { const r = RING_F[1 + (Math.floor(t * 5) & 1)]; ctx.drawImage(r, SX(bx) - (r.width >> 1), Y + c.height - cut - (r.height >> 1)); }
     } else if (e.goal) drawGoal(ctx, ox, oy, false, t);
     else {
       const c = drawPlayer(ctx, e.p, SX(e.p.x), SY(e.p.y), G, t);
@@ -1048,8 +1437,9 @@ function draw(ctx, G, humanColors) {
     }
   }
   mark('players');
-  drawFlags(ctx, ox, oy, t);
+  drawFlags(ctx, ox, oy, t, G);
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
+  drawSky(ctx, G, t);
 
   // the controlled player's marker and his legs/shot-power bar: pixel art on the sprites' own 2x grid
   if (!fx.replay) for (const h of G.humans) {
@@ -1082,13 +1472,14 @@ function draw(ctx, G, humanColors) {
 // (crowd mood, net, particles, banners, camera, officials) is set aside, and the recorded events rebuild it.
 let rpSaved = null;
 function replayStart(G) {
-  rpSaved = { fx: Object.assign({}, fx, { parts: fx.parts.slice() }), offs: fx.officials.map(o => Object.assign({}, o)), cam: Object.assign({}, cam) };
-  Object.assign(fx, { parts: [], netAnim: null, banner: null, label: null, goalTeam: -1, goalUntil: 0, shake: 0, ex: 0.25, exHold: 0,
+  rpSaved = { fx: Object.assign({}, fx, { parts: fx.parts.slice(), drops: fx.drops.slice() }), offs: fx.officials.map(o => Object.assign({}, o)), cam: Object.assign({}, cam) };
+  Object.assign(fx, { parts: [], drops: [], bolt: null, netAnim: null, banner: null, label: null, goalTeam: -1, goalUntil: 0, shake: 0, ex: 0.25, exHold: 0,
     last: G.clock, lastOwner: G.ball.owner, replay: true, replayFade: 1, replayWall: 0 });
   cam.x = G.ball.x; cam.y = G.ball.y;
 }
 function replayEnd() {
   if (!rpSaved) return;
+  if (fx.G) for (const t of fx.G.teams) for (const p of t.players) p._skid = null;   // a slide begun in the replay leaves no mark
   Object.assign(fx, rpSaved.fx, { replay: false });
   fx.officials.forEach((o, i) => Object.assign(o, rpSaved.offs[i]));
   Object.assign(cam, rpSaved.cam);

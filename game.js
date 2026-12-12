@@ -189,7 +189,7 @@ function pollPads(el) {
     return;
   }
   if (start) { startMatch(); return; }
-  const ids = ['home', 'away', 'p2', 'diff', 'len', 'start'];
+  const ids = ['home', 'away', 'p2', 'diff', 'len', 'weather', 'start'];
   let i = ids.indexOf(document.activeElement && document.activeElement.id); if (i < 0) i = ids.length - 1;
   if (cross) { if (ids[i] === 'start') startMatch(); else $(ids[i + 1]).focus(); return; }
   if (nav === 'up' || nav === 'down') $(ids[clamp(i + (nav === 'up' ? -1 : 1), 0, ids.length - 1)]).focus();
@@ -245,7 +245,10 @@ const Snd = {
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     o.connect(g).connect(this.out); o.start(t); o.stop(t + dur);
   },
-  kick(spd) { const v = clamp(spd / 350, 0.15, 1); this.burst(1400, 0.05, 0.35 * v); this.thump(140, 0.08, 0.5 * v); },
+  kick(spd) {
+    const v = clamp(spd / 350, 0.15, 1); this.burst(1400, 0.05, 0.35 * v); this.thump(140, 0.08, 0.5 * v);
+    if (S.G && S.G.weather.wet > 0.3) this.burst(3200, 0.07, 0.08 * v, 'highpass');   // wet leather
+  },
   whistle(n, long, at) {
     const c = this.ctx; if (!c) return;
     let t = at || c.currentTime;
@@ -275,13 +278,103 @@ const Snd = {
   },
   swell(peak, dur) {
     if (!this.crowd) return;
-    const g = this.crowd.gain, t = this.ctx.currentTime;
+    const g = this.crowd.gain, t = this.ctx.currentTime, base = this.crowdBase, k = base / 0.05;   // (a rained-off crowd is quieter)
     g.cancelScheduledValues(t); g.setValueAtTime(g.value, t);
-    g.linearRampToValueAtTime(peak, t + 0.25); g.linearRampToValueAtTime(0.05, t + dur);
+    g.linearRampToValueAtTime(peak * k, t + 0.25); g.linearRampToValueAtTime(base, t + dur);
+  },
+  crowdBase: 0.05,
+  // a splosh: a burst of filtered noise with a falling blip under it (big 0 a patter, 2 a proper puddle)
+  splash(big) {
+    const c = this.ctx; if (!c) return;
+    const v = [0.07, 0.16, 0.28][big];
+    this.burst(big ? 1100 : 2400, 0.08 + big * 0.06, v, 'bandpass');
+    if (big) {
+      const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+      o.type = 'triangle'; o.frequency.setValueAtTime(700, t); o.frequency.exponentialRampToValueAtTime(160, t + 0.09);
+      g.gain.setValueAtTime(v * 0.5, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+      o.connect(g).connect(this.out); o.start(t); o.stop(t + 0.11);
+    }
   },
 };
 
 try { Snd.muted = stored('mute') === '1'; } catch (e) {}   // M is remembered between visits
+
+// ---------- weather sound: rain on the stands, the wind, thunder ----------
+// All noise, like a chip's noise channel. Rain is high-passed hiss that swells and fades with the showers
+// (thinner and higher for a drizzle); a windy day adds band-passed noise whose pitch climbs with the gusts;
+// thunder rolls in after each flash, later and softer the further off it struck. A rained-off crowd is quieter.
+const CROWD_BASE = { sunny: 0.05, overcast: 0.048, drizzle: 0.045, rain: 0.04, storm: 0.033 };
+const Weather = (() => {
+  let rain = null, wind = null, bus = null, on = false, hushed = false;
+  const loop = c => { const s = c.createBufferSource(); s.buffer = Snd.noise; s.loop = true; return s; };
+  return {
+    start(w) {
+      this.stop();
+      const c = Snd.ctx; if (!c || !w) return;
+      Snd.crowdBase = CROWD_BASE[w.kind] || 0.05;
+      if (Snd.crowd) Snd.crowd.gain.setTargetAtTime(Snd.crowdBase, c.currentTime, 0.3);
+      bus = c.createGain(); bus.gain.value = 0; bus.connect(Snd.out);
+      if (w.cfg.rain) {
+        const s = loop(c), hp = c.createBiquadFilter(), lp = c.createBiquadFilter(), g = c.createGain();
+        hp.type = 'highpass'; hp.frequency.value = w.cfg.rain < 0.4 ? 3800 : 1500; lp.type = 'lowpass'; lp.frequency.value = 9000;
+        g.gain.value = 0; s.connect(hp).connect(lp).connect(g).connect(bus); s.start(0, Math.random());
+        rain = { s, g };
+      }
+      if (w.cfg.wind >= 8) {
+        const s = loop(c), bp = c.createBiquadFilter(), g = c.createGain();
+        bp.type = 'bandpass'; bp.Q.value = 4; bp.frequency.value = 400; g.gain.value = 0;
+        s.connect(bp).connect(g).connect(bus); s.start(0, Math.random());
+        wind = { s, bp, g };
+      }
+      on = true; hushed = false;
+      bus.gain.setTargetAtTime(1, c.currentTime, 0.5);
+    },
+    update(w) {
+      if (!on || !w) return;
+      const t = Snd.ctx.currentTime;
+      if (rain) rain.g.gain.setTargetAtTime(0.025 + w.rain * 0.12, t, 0.3);
+      if (wind) {
+        const g = w.gust || 1;
+        wind.g.gain.setTargetAtTime(Math.max(0, g - 0.55) * 0.16 * w.cfg.wind / 18, t, 0.4);
+        wind.bp.frequency.setTargetAtTime(220 + g * 420, t, 0.5);
+      }
+    },
+    hush(h) { if (!on) return; hushed = h; bus.gain.setTargetAtTime(h ? 0 : 1, Snd.ctx.currentTime, 0.15); },
+    stop() {
+      if (!on) return;
+      on = false;
+      const c = Snd.ctx, t = c.currentTime, b = bus;
+      b.gain.cancelScheduledValues(t); b.gain.setValueAtTime(b.gain.value, t); b.gain.linearRampToValueAtTime(0, t + 0.5);
+      for (const x of [rain, wind]) if (x) x.s.stop(t + 0.6);
+      setTimeout(() => b.disconnect(), 900);
+      rain = wind = bus = null;
+      Snd.crowdBase = 0.05;
+      if (Snd.crowd) Snd.crowd.gain.setTargetAtTime(0.05, t, 0.3);
+    },
+    thunder(near) {
+      const c = Snd.ctx; if (!c || !on || hushed) return;
+      const t0 = c.currentTime + 0.2 + (1 - near) * 2.2, v = 0.3 + near * 0.4;
+      if (near > 0.6) {   // close by: a crack first
+        const s = c.createBufferSource(); s.buffer = Snd.noise;
+        const f = c.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800;
+        const g = c.createGain(); g.gain.setValueAtTime(0.22 * near, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.25);
+        s.connect(f).connect(g).connect(bus); s.start(t0, Math.random()); s.stop(t0 + 0.3);
+      }
+      // the rumble, rolling twice as it dies away
+      const s = loop(c), lp = c.createBiquadFilter(), g = c.createGain();
+      lp.type = 'lowpass'; lp.frequency.value = 130 + near * 170; lp.Q.value = 0.9;
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(v, t0 + 0.08 + (1 - near) * 0.35);
+      g.gain.exponentialRampToValueAtTime(v * 0.35, t0 + 0.75); g.gain.exponentialRampToValueAtTime(v * 0.7, t0 + 1.15);
+      g.gain.exponentialRampToValueAtTime(v * 0.25, t0 + 1.9); g.gain.exponentialRampToValueAtTime(0.001, t0 + 3.2);
+      s.connect(lp).connect(g).connect(bus); s.start(t0, Math.random()); s.stop(t0 + 3.3);
+      // and a chip growl under it: a low triangle sliding down
+      const o = c.createOscillator(), og = c.createGain(); o.type = 'triangle';
+      o.frequency.setValueAtTime(70, t0); o.frequency.exponentialRampToValueAtTime(32, t0 + 1.6);
+      og.gain.setValueAtTime(0.0001, t0); og.gain.exponentialRampToValueAtTime(0.18 * v, t0 + 0.1); og.gain.exponentialRampToValueAtTime(0.001, t0 + 1.8);
+      o.connect(og).connect(bus); o.start(t0); o.stop(t0 + 1.9);
+    },
+  };
+})();
 
 // ---------- chip instruments, shared by the menu music and the goal batucada ----------
 function chipKit(ctx, dest, noise) {
@@ -536,6 +629,10 @@ function handleEvents(silent) {
         Snd.lasers(t0); GoalSamba.start(t0 + 0.85);
         break;
       }
+      case 'lightning': Weather.thunder(e.data.near); break;
+      case 'splash': Snd.splash(e.data.big); break;
+      case 'slip': Snd.splash(1); Snd.thump(110, 0.12, 0.3); Snd.swell(0.14, 1.0); break;   // the crowd enjoys that
+      case 'spill': Snd.swell(0.26, 1.4); break;
       case 'halftime': Snd.whistle(2, true); break;
       case 'fulltime':
         Snd.whistle(3, true);
@@ -638,7 +735,7 @@ function fillMenu() {
     if (saved) MENU_IDS.forEach((id, i) => { if ([...$(id).options].some(o => o.value === saved[i])) $(id).value = saved[i]; });
   } catch (e) {}
 }
-const MENU_IDS = ['home', 'away', 'p2', 'diff', 'len'];
+const MENU_IDS = ['home', 'away', 'p2', 'diff', 'len', 'weather'];
 
 // team sheets: formation, style and the XI with each player's kind and his two best stats
 const STAT_ABBR = { pace: 'PAC', shooting: 'SHO', passing: 'PAS', dribbling: 'DRI', tackling: 'TAC', heading: 'HEA',
@@ -667,27 +764,29 @@ function startMatch() {
   Snd.init(); if (Snd.ctx && Snd.ctx.state === 'suspended') Snd.ctx.resume();
   Music.stop();
   const home = TEAMS[+$('home').value], away = TEAMS[+$('away').value];
-  S.newMatch(home, away, { halfMinutes: +$('len').value * SPEED, p2: $('p2').value === 'p2', difficulty: $('diff').value });
+  S.newMatch(home, away, { halfMinutes: +$('len').value * SPEED, p2: $('p2').value === 'p2', difficulty: $('diff').value, weather: $('weather').value });
   try { localStorage.setItem('linafa27.menu', JSON.stringify(MENU_IDS.map(id => $(id).value))); } catch (e) {}
   R.resetCam(); resetReplay();
   $('menu').classList.add('hidden'); $('pause').classList.add('hidden');
   running = true; demo = false; paused = false; acc = 0; keys.clear(); inputGate = true;
+  Weather.start(S.G.weather);
   cv.focus();
 }
 
 function togglePause() {
   paused = !paused;
+  Weather.hush(paused);
   if (paused) GoalSamba.stop();
   else inputGate = true;   // a button pressed on the pause screen mustn't pass or shoot the moment play resumes
   $('pause').classList.toggle('hidden', !paused);
 }
 
 function quitToMenu(finished) {
-  GoalSamba.stop();
+  GoalSamba.stop(); Weather.stop();
   const G = S.G;
   running = false; paused = false;
   $('pause').classList.add('hidden');
-  $('result').innerHTML = finished && G ? `Last match: ${scoreline(G)}` +
+  $('result').innerHTML = finished && G ? `Last match: ${scoreline(G)}` + (G.weather.kind !== 'sunny' ? ` <small>(${G.weather.kind})</small>` : '') +
     (G.goals.length ? `<br><small>${G.goals.map(g => `${esc(surname(g.scorer))}${g.og ? ' (og)' : ''} ${g.minute}'`).join(', ')}</small>` : '') : '';
   $('menu').classList.remove('hidden');
   $('start').focus();
@@ -699,7 +798,7 @@ function quitToMenu(finished) {
 function startDemo() {
   const a = Math.floor(Math.random() * TEAMS.length);
   let b = Math.floor(Math.random() * (TEAMS.length - 1)); if (b >= a) b++;
-  S.newMatch(TEAMS[a], TEAMS[b === a ? (a + 1) % TEAMS.length : b], { p1: false, halfMinutes: 20, difficulty: 'normal' });
+  S.newMatch(TEAMS[a], TEAMS[b === a ? (a + 1) % TEAMS.length : b], { p1: false, halfMinutes: 20, difficulty: 'normal', weather: 'random' });
   R.resetCam(); resetReplay(); demo = true; acc = 0;
 }
 
@@ -717,6 +816,7 @@ function frame(now) {
   const el = Math.min(0.1, (now - last) / 1000); last = now;
   pollPads(el);
   if (!running) padInfo();
+  if (running && !paused) Weather.update(S.G.weather);
   if ((running && !paused) || demo) {
     acc += el * SPEED;
     const inp = demo ? {} : readInputs();
