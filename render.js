@@ -1336,7 +1336,6 @@ function drawHud(g, G, humanColors, t) {
 // ---------- small pixel-art bits drawn on the sprites' grid (K screen px per art pixel) ----------
 const OUTLINE = '#14101c';
 const MARKER = ['ooooooo', 'ohhhhco', '.occso.', '..oso..', '...o...'];   // the "you" arrow over the controlled player
-const RETICLE = ['..ooo..', '.occco.', 'oc...co', 'oc.h.co', 'oc...co', '.occco.', '..ooo..'];   // a penalty's aim, on the goal
 // a bar n of w cells full: outline, then each full cell coloured by fill(i), empty cells dark
 function bar(w, n, fill) {
   let mid = 'o'; for (let i = 0; i < w; i++) mid += i < n ? fill(i) : 'e';
@@ -1458,14 +1457,6 @@ function draw(ctx, G, humanColors) {
   drawSky(ctx, G, t);
   if (fx.offStill) drawOffsideLines(ctx, SX, SY, t);
 
-  // taking a penalty: where it's going, at the height the power so far would put it
-  if (!fx.replay && G.sp && G.sp.type === 'penalty') for (const h of G.humans) {
-    if (!h.pk || G.sp.taker !== h.player) continue;
-    const pw = h.charging ? clamp(h.fireT / (h.chargeMax || 1), 0, 1) : h.pk.run ? h.pk.pw : 0.3;
-    const gy = G.sp.y < L / 2 ? 0 : L, z = 2 + pw * 13 + Math.max(0, pw - 0.85) / 0.15 * 12, K = SP.SCALE;
-    const col = (humanColors && humanColors[h.src]) || '#ffe14a';
-    pixelArt(ctx, RETICLE, { o: OUTLINE, c: col, h: shade(col, 0.5) }, SX(W / 2 + h.pk.aim * (GOAL_W / 2 - 2)) - 3 * K, SY(gy) - Math.round(z * RS) - 3 * K, K);
-  }
   // the controlled player's marker and his legs/shot-power bar: pixel art on the sprites' own 2x grid
   if (!fx.replay) for (const h of G.humans) {
     const p = h.player; if (!p) continue;

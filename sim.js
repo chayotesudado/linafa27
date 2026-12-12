@@ -177,16 +177,29 @@ function kitClash(a, b) { const x = hexRgb(a.shirt), y = hexRgb(b.shirt); return
 let G = null;
 
 // CPU handicaps apply only to a CPU team playing against a human; assists only to human teams.
+//   cpuPassMiss / cpuShotMiss   extra aim error (radians, either way) on every CPU pass / shot: the multipliers
+//                               alone hardly showed, since a good player's own error is only a degree or two
+//   cpuShootRate                how readily the CPU shoots
+//   idleAI                      leave the stick alone (no ball) and your man plays for himself: tracks back,
+//                               marks, closes down and tackles like the AI would. Touch it and he's yours again.
+//   lungeStun                   how long a missed standing tackle leaves you beaten
+//   passLane                    your passes favour team-mates with a clear lane (0: whoever's that way)
+//   hero                        pace of the man you're controlling (one man against a team that thinks as one)
+//   assistChase                 steer roughly at the man on the ball (or a loose ball) and he takes the smart line:
+//                               goal-side of the carrier, or to where the loose ball is going, not straight at it
 const DIFFICULTY = {
   easy:   { cpuSpeed: 0.85, cpuPress: 0.75, cpuSlide: 0.25, stealVsHuman: 0.35, humanSteal: 1.8,
             cpuPassErr: 2.0, cpuShotErr: 1.8, cpuKeeper: -18, humanKeeper: 8, passCone: 0.55, cleanTouch: true,
-            slideReach: 14, teamPress: true, smartSwitch: true, shape: 0.3, support: 0.55, cardMul: 0.6 },
+            slideReach: 14, teamPress: true, smartSwitch: true, shape: 0.3, support: 0.55, cardMul: 0.6,
+            cpuPassMiss: 0.07, cpuShotMiss: 0.08, cpuShootRate: 0.6, idleAI: true, lungeStun: 0.15, passLane: 1, hero: 1.08, assistChase: true },
   normal: { cpuSpeed: 1, cpuPress: 1, cpuSlide: 1, stealVsHuman: 1, humanSteal: 1,
             cpuPassErr: 1, cpuShotErr: 1, cpuKeeper: 0, humanKeeper: 0, passCone: 0.8, cleanTouch: false,
-            slideReach: 9, teamPress: false, smartSwitch: false, shape: 0.8, support: 0.85, cardMul: 1 },
+            slideReach: 9, teamPress: false, smartSwitch: false, shape: 0.8, support: 0.85, cardMul: 1,
+            cpuPassMiss: 0.015, cpuShotMiss: 0.02, cpuShootRate: 1, idleAI: false, lungeStun: 0.4, passLane: 0.5, hero: 1, assistChase: true },
   hard:   { cpuSpeed: 1.06, cpuPress: 1.05, cpuSlide: 1.4, stealVsHuman: 1.3, humanSteal: 0.85,
             cpuPassErr: 0.6, cpuShotErr: 0.7, cpuKeeper: 6, humanKeeper: 0, passCone: 0.8, cleanTouch: false,
-            slideReach: 9, teamPress: false, smartSwitch: false, shape: 1, support: 1, cardMul: 1 },
+            slideReach: 9, teamPress: false, smartSwitch: false, shape: 1, support: 1, cardMul: 1,
+            cpuPassMiss: 0, cpuShotMiss: 0, cpuShootRate: 1.1, idleAI: false, lungeStun: 0.45, passLane: 0, hero: 1, assistChase: false },
 };
 // ---------- styles of play ----------
 // Every style uses the same knobs with different values, so a new style is just a new entry.
@@ -304,7 +317,7 @@ const TIRED_PACE = 0.72;   // legs gone (sprint energy ran out): this slow until
 const halfGone = () => clamp(G.time / G.halfLen, 0, 1);
 // as each half wears on everyone slows a touch, the less stamina the more (about 7% by the end at 50, 2% at 85)
 const legs = p => 1 - (1 - p.st.stamina / 100) * 0.14 * halfGone();
-const pace = p => p.speed * legs(p) * (p.tired ? TIRED_PACE : 1) * (1 - (p.bog || 0));
+const pace = p => p.speed * legs(p) * (p.tired ? TIRED_PACE : 1) * (1 - (p.bog || 0)) * (p.team.human && p.team.human.player === p ? G.diff.hero : 1);
 // pressing tires a stamina team out as each half goes on; a player with more stamina keeps it up longer
 const fatigue = (t, p) => 1 - sty(t).stamina * halfGone() * (p ? clamp(1.6 - p.st.stamina / 100 * 1.2, 0.4, 1.5) : 1);
 // how hard he is to take the ball off: mostly close control, some pace
@@ -565,7 +578,7 @@ const SHAPE_EVAL = 0.4;
 const lerpPt = (a, b, k) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
 function roomAt(t, x, y, cap) { let m = cap; for (const o of t.opp.players) m = Math.min(m, Math.hypot(o.x - x, o.y - y)); return m; }
 function laneAt(t, ax, ay, bx, by, cap) { let m = cap; for (const o of t.opp.players) m = Math.min(m, segDist(o.x, o.y, ax, ay, bx, by)); return m; }
-const TUNE = { support: 1, shape: 1, lead: 0.12, runLead: 0.2 };   // test hook for the headless benchmark (Sim.TUNE)
+const TUNE = { support: 1, shape: 1, lead: 0.12, runLead: 0.2, autoHuman: false, humanLead: 0.4 };   // autoHuman: the human's man plays as AI (difficulty tests)   // test hook for the headless benchmark (Sim.TUNE)
 const shapeSkill = (t, k) => (vsHuman(t) ? G.diff[k] : 1) * TUNE[k];
 // furthest-back outfield opponent, in this team's attacking direction
 function lastLine(t) { let y = null; for (const o of t.opp.players) if (o.role !== 'GK') { const v = o.y * t.dir; if (y === null || v > y) y = v; } return y * t.dir; }
@@ -727,7 +740,7 @@ function passTo(p, m, lofted) {
   const lead = m._run ? TUNE.runLead : TUNE.lead;
   let tx = m.x + m.vx * lead, ty = m.y + m.vy * lead;
   let dx = tx - p.x, dy = ty - p.y; const d = Math.hypot(dx, dy) || 1; dx /= d; dy /= d;
-  [dx, dy] = rot(dx, dy, (1 - p.st.passing / 100) * 0.18 * rand(-1, 1) * (vsHuman(p.team) ? G.diff.cpuPassErr : 1) * (1 + G.weather.wet));
+  [dx, dy] = rot(dx, dy, (1 - p.st.passing / 100) * 0.18 * rand(-1, 1) * (vsHuman(p.team) ? G.diff.cpuPassErr : 1) * (1 + G.weather.wet) + (vsHuman(p.team) ? G.diff.cpuPassMiss * rand(-1, 1) : 0));
   G._passing = true;
   if (!lofted && d > 30 && waterOnPath(p.x, p.y, p.x + dx * d, p.y + dy * d) > 0.3) lofted = true;   // a ground ball would die in the puddle
   if (lofted || d > ps(170)) { const vh = loftSpeed(d); kick(p, dx, dy, vh, GRAV * (d / vh) / 2); }
@@ -817,7 +830,7 @@ function cpuShoot(p) {
   // aims for a side, not always right in the corner: the better the shooter, the tighter to the post
   const tx = W / 2 + side * (GOAL_W / 2 - rand(3, 8 + (100 - p.st.shooting) * 0.25));
   let [ux, uy] = norm(tx - p.x, gy - p.y);
-  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.22 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1));
+  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.22 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1) + (vsHuman(t) ? G.diff.cpuShotMiss * rand(-1, 1) : 0));
   const spd = (210 + p.st.shooting * 0.9 + rand(-20, 20)) * PACE;
   // the lift it was always struck with (rand 12-50 at PS = 1), re-aimed so it's at the same height at the goal
   const D = Math.hypot(tx - p.x, gy - p.y), T1 = D / PS / (spd / PACE), T = D / spd;
@@ -948,7 +961,7 @@ function fkShot(p) {
   const tx = W / 2 + side * (GOAL_W / 2 - rand(3, 9)), tz = rand(5, 17);
   const d = Math.hypot(tx - p.x, gy - p.y), vh = rand(230, 285) * (0.9 + p.st.shooting / 1000) * PACE, T = d / vh * (1 + AIR_FRICTION * d / vh / 2);
   let [ux, uy] = norm(tx - p.x, gy - p.y);
-  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.16 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1));
+  [ux, uy] = rot(ux, uy, (1 - p.st.shooting / 100) * 0.16 * rand(-1, 1) * (vsHuman(t) ? G.diff.cpuShotErr : 1) + (vsHuman(t) ? G.diff.cpuShotMiss * rand(-1, 1) : 0));
   kick(p, ux, uy, vh, (tz + GRAV * T * T / 2) / T, rand(-40, 40));
   noteShot(p);
 }
@@ -1054,6 +1067,9 @@ function humanControl(h, p, dt) {
     moveTo(p, o.x + o.vx * 0.25 + ux * 9, o.y + o.vy * 0.25 + uy * 9, sprinting ? 1.04 : 0.9);
   } else if (mag <= 0.3 && !b.owner && b.target === p && G.state === 'play') {
     const ip = interceptPoint(p); moveTo(p, ip.x, ip.y, 1);
+  } else if (mag > 0.3 && G.diff.assistChase && !hasBall && G.state === 'play' && p.stun <= 0 && chaseLine(p, i)) {
+    const c = chaseLine(p, i);
+    moveTo(p, c.x, c.y, sprinting ? 1.06 : 0.95);
   } else if (mag > 0.3) {
     let [ux, uy] = norm(i.dx, i.dy);
     if (isTaker && sp.type === 'throw' && ux * (sp.x <= 0 ? 1 : -1) < 0.3) { ux = p.fx; uy = p.fy; }
@@ -1167,18 +1183,18 @@ function humanPenalty(h, p, dt) {
   kick(p, dx, dy, spd, shotVz(hgt, D, spd)); noteShot(p);
   h.pk = null;
 }
-// Facing one: shuffle along the line with the stick; any kick button dives the way it points (straight: he
-// stands up big in the middle). Go too early and the taker puts it the other way.
+// Facing one: he waits on his line, and pushing the stick left or right dives that way (any kick button
+// instead: he stands up big in the middle). Go too early and the taker puts it the other way.
 function humanPenKeeper(h, p, dt) {
   const pen = G.pen, t = p.team, gx = W / 2, gy = ownGoalY(t), i = h.inp;
   if (G.state === 'play') gkCatch(p);
   if (pen.dived || G.ball.owner === p) { p.vx *= 0.8; p.vy *= 0.8; return; }
-  const tx = clamp(p.x + i.dx * 30, gx - GOAL_W / 2 + 5, gx + GOAL_W / 2 - 5);
-  moveTo(p, tx, gy + t.dir * 2, 0.3); p.fx = 0; p.fy = t.dir;
+  moveTo(p, gx, gy + t.dir * 2, 0.3); p.fx = 0; p.fy = t.dir;
   if (G.state === 'setpiece' && (G.sp.t < 0.8 || cardBusy())) return;
-  if (!KICKS.some(k => i.down[k])) return;
+  const side = Math.abs(i.dx) > 0.5 && Math.abs(i.dx) > Math.abs(i.dy) * 0.7;
+  if (!side && !KICKS.some(k => i.down[k])) return;
   pen.dived = true;
-  const dir = Math.abs(i.dx) > 0.3 ? Math.sign(i.dx) : 0;
+  const dir = side ? Math.sign(i.dx) : 0;
   if (dir) { Object.assign(p, { state: 'dive', stateT: 0.55, vx: dir * (130 + p.st.keeping * 0.4), vy: 0, fx: dir, fy: 0 }); emit('dive'); }
   else { p.jump = 0.4; p.vx = p.vy = 0; }
 }
@@ -1219,11 +1235,16 @@ function aimMate(p, fx, fy, cone, minD, maxD, score) {
   return best;
 }
 
+// a team-mate with a clear lane to him (and room round him) is the likelier pick, by difficulty (passLane)
+function laneBonus(p, m) {
+  const k = G.diff.passLane; if (!k) return 0;
+  return k * (laneAt(p.team, p.x, p.y, m.x, m.y, 24) * 2.2 + roomAt(p.team, m.x, m.y, 30) * 0.8 - 60);
+}
 function humanPass(p, throwIn) {
-  const best = aimMate(p, p.fx, p.fy, G.diff.passCone, 14, ps(260), (m, d, dot) => dot * 120 - d / PS * 0.25);
+  const best = aimMate(p, p.fx, p.fy, G.diff.passCone, 14, ps(260), (m, d, dot) => dot * 120 - d / PS * 0.25 + laneBonus(p, m));
   if (throwIn) { if (best) throwTo(p, best); else throwBall(p, p.fx, p.fy, 140 * PACE, 40); return; }
   if (best) {
-    const tx = best.x + best.vx * 0.4, ty = best.y + best.vy * 0.4;
+    const tx = best.x + best.vx * TUNE.humanLead, ty = best.y + best.vy * TUNE.humanLead;
     const d = Math.hypot(tx - p.x, ty - p.y), [ux, uy] = norm(tx - p.x, ty - p.y);
     kick(p, ux, uy, passSpeed(d), 0);
     notePass(p, best, false);
@@ -1234,7 +1255,7 @@ function humanPass(p, throwIn) {
 function humanThrough(p, throwIn) {
   const t = p.team, gy = oppGoalY(t);
   const best = aimMate(p, p.fx, p.fy, G.diff.passCone - 0.15, 20, ps(300),
-    (m, d, dot) => dot * 120 + (-d * 0.15 + (m.y - p.y) * t.dir * 0.3) / PS + (m._run ? 20 : 0));
+    (m, d, dot) => dot * 120 + (-d * 0.15 + (m.y - p.y) * t.dir * 0.3) / PS + (m._run ? 20 : 0) + laneBonus(p, m));
   if (!best) { if (throwIn) throwBall(p, p.fx, p.fy, 160 * PACE, 40); else kick(p, p.fx, p.fy, 230 * PACE, 0); return; }
   let [rx, ry] = norm(W / 2 - best.x, gy - best.y);   // toward goal, or the way he's already running
   if (Math.hypot(best.vx, best.vy) > 25) { const [vx, vy] = norm(best.vx, best.vy); [rx, ry] = norm(vx + rx * 0.6, vy + ry * 0.6); }
@@ -1295,7 +1316,7 @@ function standTackle(h, p) {
     if (G.offside && G.offside.team !== p.team) G.offside = null;
     b.owner = p; b.lastTouch = p; b.stealCD = 0.7; b.target = null; o.stun = 0.4;
     emit('tackle');
-  } else { p.stun = 0.4; b.stealCD = Math.max(b.stealCD, 0.4); }   // he's skipped past
+  } else { p.stun = G.diff.lungeStun; b.stealCD = Math.max(b.stealCD, 0.4); }   // he's skipped past
 }
 
 // L1: control goes to the team-mate nearest the ball, or to the second nearest if he's the one already selected
@@ -1495,7 +1516,7 @@ function cpuCarry(p, dt) {
     if (dG < shootD && Math.abs(p.x - gx) < dG * 0.9 + 10) {
       // from further out, a poor decision-maker shoots when he shouldn't, a good one keeps it
       const pr = (dg < 80 ? 0.78 : dg < 115 ? 0.48 : dg < 150 ? 0.16 : 0.07) * (dg < 80 ? 1 : s.shootEager * (1 + 0.4 * (muddle(p) - 0.45)) * (1 + 0.3 * wet));
-      if (roll(pr)) { cpuShoot(p); return; }
+      if (roll(pr * (vsHuman(t) ? G.diff.cpuShootRate : 1))) { cpuShoot(p); return; }
     }
     // possession clock: too long without going forward, so force something risky
     if (G.clock - t.progT > s.possClock) {
@@ -1832,7 +1853,7 @@ function updatePlayer(p, dt) {
   } else {
     const h = p.team.human, ovx = p.vx, ovy = p.vy;
     if (G.state === 'halftime' || G.state === 'fulltime') endAI(p);
-    else if (h && h.player === p && (G.state === 'play' || G.state === 'setpiece')) humanControl(h, p, dt);
+    else if (h && h.player === p && (G.state === 'play' || G.state === 'setpiece') && !TUNE.autoHuman && !idleAI(h, p)) humanControl(h, p, dt);
     else if (p.role === 'GK') gkAI(p, dt);
     else ai(p, dt);
     if (wx.grip && G.state === 'play' && p.state === 'ok') traction(p, ovx, ovy, dt);
@@ -1845,6 +1866,24 @@ function updatePlayer(p, dt) {
   }
 }
 
+// easy: going roughly at the ball (within ~40 degrees of it, and not far off), the smart line to take
+function chaseLine(p, i) {
+  const b = G.ball, o = b.owner, [sx, sy] = norm(i.dx, i.dy);
+  const tgt = o ? (o.team !== p.team && o.role !== 'GK' ? o : null) : b.z < 8 ? b : null;
+  if (!tgt) return null;
+  const dx = tgt.x - p.x, dy = tgt.y - p.y, d = Math.hypot(dx, dy);
+  if (d > ps(45) || (dx * sx + dy * sy) / (d || 1) < 0.75) return null;
+  if (!o) return interceptPoint(p);
+  const [ux, uy] = norm(W / 2 - o.x, ownGoalY(p.team) - o.y);   // between him and our goal, just ahead of where he's going
+  return { x: o.x + o.vx * 0.2 + ux * 3, y: o.y + o.vy * 0.2 + uy * 3 };
+}
+// easy: with the stick left alone and the ball not his (or coming to him), the man you control plays for himself
+function idleAI(h, p) {
+  if (!G.diff.idleAI || G.state !== 'play' || p.role === 'GK') return false;
+  const i = h.inp, b = G.ball;
+  if (Math.hypot(i.dx, i.dy) > 0.3 || BUTTONS.some(k => i.held[k]) || b.owner === p || b.target === p || h.charging || h.shotT) return false;
+  return true;
+}
 // On a wet pitch a player can't change velocity at once (he wanted p.vx/p.vy; he was going ovx/ovy), and a hard
 // turn or stop at speed can take his feet away: he goes down and loses the ball. Mud and water make it worse.
 function traction(p, ovx, ovy, dt) {

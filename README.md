@@ -34,13 +34,26 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - **Long balls:** the longer you hold □/X, the further it goes, from a little chip (~5 m) to about 45 m. It goes the way you're facing, bent a little toward a team-mate who's about that far away that way. Overhit it and it's nobody's ball. Throw-ins still pick a man out.
 - **Switching:** L1 goes to the team-mate nearest the ball, or to the second nearest if you already have the nearest (so pressing again flips between the two). Control still switches automatically too; after a manual switch it waits a moment. When your keeper parries one, control jumps straight to whoever can get to the rebound first.
 - **Your keeper:** when he has the ball in his hands he's yours. Walk him round his box, ✕ rolls or throws it to a team-mate, △ throws it into space for a runner, □ is a long ball (hold for distance) and ○ is a big kick upfield (hold for distance). After six seconds he lets it go himself. Goal kicks and his free kicks are yours to take the same way.
-- **Penalties:** taking one, the stick picks the spot across the goal (a marker on the goal shows where, at the height the power would put it). Hold ○ for power, then let go and he runs up and strikes it. Soft is low and placed, harder is higher, and too much goes over. Facing one, you're the keeper: shuffle along the line with the stick and dive with any kick button (straight up stays big in the middle). Go too early and the taker will put it the other way.
+- **Penalties:** you take your own, and there's no marker: working out how to place one, and how hard to hit it, is part of the game. Facing one, you're the keeper: push the stick left or right to dive (a kick button stands him up big in the middle). Go too early and the taker will put it the other way.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
 - Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
 - Every goal is shown again in a replay (the finish in slow motion) before the kick-off. Any other key or button skips it, and the half-time and full-time scenes too.
 
 The game runs at 80% of real time (`SPEED` in `game.js`).
+
+## Difficulty
+One man under your control is up against a CPU team that thinks as one, so the lower levels help you out as well as holding the CPU back:
+
+| | Easy | Normal | Hard |
+|---|---|---|---|
+| CPU | slower, presses and slides less, passes and shoots wide more often, shoots less, weaker keeper | as is | a little quicker and sharper |
+| Steering at the ball takes the smart line (goal-side of the carrier, or where a loose ball is going) | yes | yes | no |
+| Leave the stick alone (no ball) and your man defends for himself | yes | no | no |
+| Your passes favour a team-mate with a clear lane | strongly | a little | no |
+| Also | your man is a touch quicker, a missed tackle costs less, cleaner first touches, fewer cards, a team-mate presses with you | | |
+
+The knobs are `DIFFICULTY` in `sim.js`.
 
 ## Teams
 Edit `teams.js`. The format is documented at the top of the file. Each player is `["Name", "GK|DF|MF|FW", rating]`, or an object that also sets any of the individual stats (pace, shooting, passing, dribbling, tackling, heading, strength, stamina, decisions, keeping). Stats you don't set are generated from the rating, the position, an archetype picked for each player and the team's style.
