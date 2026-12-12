@@ -891,12 +891,15 @@ function floodShadow(len, wid) {
 }
 
 // a skid mark left on the pitch by a slide, a dive or a slip: crushed wet grass, or a gouge in the mud
-function addDecal(x0, y0, x1, y1, mud) {
-  if (fx.replay) return;   // (a replayed slide has already left its mark)
-  const d = Math.hypot(x1 - x0, y1 - y0); if (d < 4) return;
+// A slide's mark grows under him as he goes (drawn again into the same decal, dc, each time he's moved on a
+// bit); final adds the tapered end where he stopped. The edge's raggedness depends only on the distance from
+// the start, so the part already drawn doesn't flicker as it grows.
+function addDecal(x0, y0, x1, y1, mud, dc, final = true) {
+  if (fx.replay) return dc;   // (a replayed slide has already left its mark)
+  const d = Math.hypot(x1 - x0, y1 - y0); if (d < (dc ? 1 : 4)) return dc;
   const minX = Math.floor(Math.min(x0, x1)) - 4, minY = Math.floor(Math.min(y0, y1)) - 4;
   const c = document.createElement('canvas'); c.width = Math.ceil(Math.abs(x1 - x0)) + 9; c.height = Math.ceil(Math.abs(y1 - y0)) + 9;
-  const g = c.getContext('2d'), R = rng(hash3(x0 | 0, y0 | 0, x1 | 0));
+  const g = c.getContext('2d'), R = rng(hash3(x0 | 0, y0 | 0, 7));
   const core = mud ? 'rgba(84,57,31,0.8)' : 'rgba(24,70,30,0.42)', dark = mud ? 'rgba(60,40,22,0.85)' : 'rgba(20,60,26,0.5)',
     edge = mud ? 'rgba(108,78,48,0.55)' : 'rgba(30,84,34,0.26)';
   const nx = -(y1 - y0) / d, ny = (x1 - x0) / d;
@@ -904,17 +907,20 @@ function addDecal(x0, y0, x1, y1, mud) {
   const done = new Set();
   const dot = (x, y, col) => { const X = Math.round(x), Y = Math.round(y), k = X + ',' + Y; if (done.has(k)) return; done.add(k); g.fillStyle = col; g.fillRect(X, Y, 1, 1); };
   for (let t = 0; t <= d; t += 0.5) {
-    const k = t / d, w = 2.6 * (0.45 + Math.min(k * 3, 1) * 0.55) * (k > 0.88 ? (1 - k) / 0.12 * 0.7 + 0.3 : 1);
+    const k = t / d, left = d - t, w = 2.6 * (0.45 + Math.min(t / 12, 1) * 0.55) * (final && left < 6 ? left / 6 * 0.7 + 0.3 : 1);
     const x = x0 + (x1 - x0) * k - minX, y = y0 + (y1 - y0) * k - minY;
     dot(x, y, dark);
-    for (let o = 1; o <= w; o++) for (const sd of [-1, 1]) {
-      const r = R(); if (o > w - 1 && r < 0.4) continue;   // a ragged outer edge
+    for (let o = 1; o <= 3; o++) for (const sd of [-1, 1]) {
+      const r = R(); if (o > w || (o > w - 1 && r < 0.4)) continue;   // a ragged outer edge
       dot(x + nx * o * sd, y + ny * o * sd, o > w - 1 ? edge : core);
     }
   }
-  if (mud) { g.fillStyle = 'rgba(140,106,67,0.9)'; for (let i = 0; i < 3; i++) g.fillRect(Math.round(x1 - minX + (R() - 0.5) * 5), Math.round(y1 - minY + (R() - 0.5) * 4), 1, 1); }   // the mud pushed up at the end
-  fx.decals.push({ c, x: minX, y: minY });
+  if (mud && final) { g.fillStyle = 'rgba(140,106,67,0.9)'; for (let i = 0; i < 3; i++) g.fillRect(Math.round(x1 - minX + (R() - 0.5) * 5), Math.round(y1 - minY + (R() - 0.5) * 4), 1, 1); }   // the mud pushed up at the end
+  if (dc) { dc.c = c; dc.x = minX; dc.y = minY; return dc; }
+  dc = { c, x: minX, y: minY };
+  fx.decals.push(dc);
   if (fx.decals.length > 60) fx.decals.shift();
+  return dc;
 }
 function drawDecals(ctx, ox, oy) {
   for (const dc of fx.decals) {
@@ -969,10 +975,14 @@ function updateWeatherFx(G, dt) {
     if (m > 0 && !fx.replay) { p._mudAmt = Math.min(3.2, (p._mudAmt || 0) + m); p._mudLv = Math.min(3, Math.floor(p._mudAmt)); }
     // skid marks from slides and dives
     const skid = p.state === 'slide' || p.state === 'dive';
-    if (skid && !p._skid) { p._skid = { x: p.x, y: p.y }; if (p.state === 'slide') spray(p.x, p.y, 6, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 45, p.fx, p.fy); }
-    else if (!skid && p._skid) {
-      const mud = storm || (p.mud || 0) > 0.2 || S.surface(p._skid.x, p._skid.y)[1] > 0.2;
-      addDecal(p._skid.x, p._skid.y + 1, p.x, p.y + 1, mud); p._skid = null;
+    if (skid && !p._skid && !fx.replay) {
+      p._skid = { x: p.x, y: p.y, mud: storm || (p.mud || 0) > 0.2 || S.surface(p.x, p.y)[1] > 0.2, dc: null, lx: p.x, ly: p.y };
+      if (p.state === 'slide') spray(p.x, p.y, 6, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 45, p.fx, p.fy);
+    } else if (skid && p._skid && Math.hypot(p.x - p._skid.lx, p.y - p._skid.ly) >= 1.5) {   // drawn as he goes
+      const k = p._skid; k.lx = p.x; k.ly = p.y;
+      k.dc = addDecal(k.x, k.y + 1, p.x, p.y + 1, k.mud, k.dc, false);
+    } else if (!skid && p._skid) {
+      const k = p._skid; addDecal(k.x, k.y + 1, p.x, p.y + 1, k.mud, k.dc, true); p._skid = null;
     }
     if (skid && Math.random() < dt * 25) spray(p.x, p.y, 1, p.mud > 0.2 ? MUD_CLODS : WATER_DROPS, 35, p.fx, p.fy);
   }
