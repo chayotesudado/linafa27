@@ -19,6 +19,21 @@ const SPR = 48, AX = 24, AY = 40;         // native sprite canvas and ground anc
 // rig proportions in native pixels, matched to the hand-drawn grid (head 7 rows, shirt 6, shorts 2, legs 4)
 const HIP = 2, TH = 1.8, SH = 1.8, FT = 1.3, TORSO = 6.9, SHW = 4.9, UA = 2.5, FA = 2.3, DEPTH = 0.6;
 
+// ---------- canvas mode ----------
+// Firefox's GPU canvas handles this game's drawing badly (hundreds of small blits and rects a frame, and a
+// multiply tint in bad weather, which it can't do on the GPU at all and falls back to reading the frame
+// back). Its CPU canvas draws a whole frame in about a millisecond. So in Firefox every canvas is a CPU one
+// (willReadFrequently asks for that): all of them, since drawing a GPU canvas into a CPU one reads it back.
+// ?canvas=cpu or ?canvas=gpu in the URL overrides the choice (other browsers use the GPU by default).
+const CANVAS_MODE = (() => {
+  const q = typeof location !== 'undefined' && /[?&]canvas=(cpu|gpu)/.exec(location.search);
+  if (q) return q[1];
+  return typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent) ? 'cpu' : 'gpu';
+})();
+const CTX_OPTS = CANVAS_MODE === 'cpu' ? { willReadFrequently: true } : {};
+// every 2D context in the game comes from here (the options only count on a canvas's first getContext)
+const ctx2d = (c, extra) => c.getContext('2d', extra ? Object.assign({}, CTX_OPTS, extra) : CTX_OPTS);
+
 // ---------- colour helpers ----------
 const shadeCache = new Map();
 function rgb(hex) {
@@ -41,7 +56,7 @@ const lum = hex => { const [r, g, b] = rgb(hex); return 0.299 * r + 0.587 * g + 
 function hashStr(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
 function outline(c) {
-  const g = c.getContext('2d'), id = g.getImageData(0, 0, c.width, c.height), d = id.data, w = c.width, h = c.height;
+  const g = ctx2d(c), id = g.getImageData(0, 0, c.width, c.height), d = id.data, w = c.width, h = c.height;
   const [r0, g0, b0] = rgb(OUT), mark = [];
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = (y * w + x) * 4; if (d[i + 3] !== 0) continue;
@@ -966,7 +981,7 @@ Atlas.prototype.put = function (src) {
     let pg = this.pages[this.cur];
     if (!pg) {
       const c = document.createElement('canvas'); c.width = this.cols * this.cw; c.height = this.rows * this.ch;
-      pg = this.pages[this.cur] = { c, g: c.getContext('2d'), gen: 0 };
+      pg = this.pages[this.cur] = { c, g: ctx2d(c), gen: 0 };
     } else { pg.gen++; pg.g.clearRect(0, 0, pg.c.width, pg.c.height); }
   }
   const pg = this.pages[this.cur], i = this.next++;
@@ -985,7 +1000,7 @@ const playerScratch = scratch(SPR, SPR);
 // shoulders), so with the dark right-hand edge already in the art every shape reads as round.
 const [OR, OG, OB] = rgb(OUT);
 function rimLight(c) {
-  const g = c.getContext('2d'), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data, src = d.slice();
+  const g = ctx2d(c), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data, src = d.slice();
   const edge = i => i < 0 || src[i + 3] === 0 || (Math.abs(src[i] - OR) < 8 && Math.abs(src[i + 1] - OG) < 8 && Math.abs(src[i + 2] - OB) < 8);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = (y * w + x) * 4;
@@ -1005,7 +1020,7 @@ function rimLight(c) {
 //  - undersides (a pixel with outline below it) are slightly darker
 // Shadows shift toward blue rather than just going black.
 function shadeForm(c) {
-  const g = c.getContext('2d'), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data, src = d.slice();
+  const g = ctx2d(c), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data, src = d.slice();
   const at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? -1 : (y * w + x) * 4);
   const solid = i => i >= 0 && src[i + 3] !== 0;
   const isOut = i => i >= 0 && src[i + 3] !== 0 && Math.abs(src[i] - OR) < 8 && Math.abs(src[i + 1] - OG) < 8 && Math.abs(src[i + 2] - OB) < 8;
@@ -1040,7 +1055,7 @@ function shadeForm(c) {
 }
 // standing in the stands' shadow: the same tint the shadow overlay puts on the pitch
 function inShadow(c) {
-  const g = c.getContext('2d'), id = g.getImageData(0, 0, c.width, c.height), d = id.data;
+  const g = ctx2d(c), id = g.getImageData(0, 0, c.width, c.height), d = id.data;
   for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { d[i] = d[i] * 0.72 + 2.2; d[i + 1] = d[i + 1] * 0.72 + 4.5; d[i + 2] = d[i + 2] * 0.72 + 11; }
   g.putImageData(id, 0, 0);
 }
@@ -1051,7 +1066,7 @@ function inShadow(c) {
 const MUD_LIT = rgb('#6a4a2c'), MUD_DK = rgb('#43301c'), MUD_SPECK = rgb('#86643f');
 const LYING = { slide: 1, fall: 1, down: 1, kneel: 1, diveLow: 1, diveMid: 1, diveHigh: 1, diveTip: 1, divehead: 1 };
 function muddy(c, lv, seed, lying) {
-  const g = c.getContext('2d'), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data;
+  const g = ctx2d(c), w = c.width, h = c.height, id = g.getImageData(0, 0, w, h), d = id.data;
   const reach = [0, 7, 13, 20][lv], dens = [0, 0.48, 0.6, 0.68][lv];
   const hh = (x, y, k) => { let v = Math.imul(x + 101, 73856093) ^ Math.imul(y + 37, 19349663) ^ Math.imul(seed + k, 83492791); v = Math.imul(v ^ (v >>> 13), 1274126177); return ((v ^ (v >>> 16)) >>> 0) / 4294967296; };
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -1204,10 +1219,10 @@ const BALL_PAL = { o: OUT, w: '#f7f7f2', b: '#1b1b20' };
 // a ball frame as a canvas, scaled up by k
 function ballSprite(frame, k) {
   const grid = BALL[frame & 3], c = document.createElement('canvas'); c.width = c.height = 7 * k;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   for (let y = 0; y < 7; y++) for (let x = 0; x < 7; x++) if (grid[y][x] !== '.') { g.fillStyle = BALL_PAL[grid[y][x]]; g.fillRect(x * k, y * k, k, k); }
   return c;
 }
 
-window.Sprites = { _RUN_STYLES: RUN_STYLES, playerSprite, live, fanSlot, ballSprite, kitFor, looks, AX, AY, SPR, SCALE, FW, FH, FX, FY, shade, hashStr };
+window.Sprites = { _RUN_STYLES: RUN_STYLES, CANVAS_MODE, ctx2d, playerSprite, live, fanSlot, ballSprite, kitFor, looks, AX, AY, SPR, SCALE, FW, FH, FX, FY, shade, hashStr };
 })();

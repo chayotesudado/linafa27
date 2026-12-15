@@ -4,8 +4,15 @@
 const S = window.Sim;
 const { W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D } = S;
 const RS = 2;
+const ctx2d = window.Sprites.ctx2d;   // (CPU or GPU canvases: see sprites.js)
 const VW = 320, VH = 200;
 const CW = VW * RS, CH = VH * RS;
+// The world can be drawn on a canvas WM pixels bigger all round than the view, which game.js slides by the
+// camera's leftover fraction of a pixel (so slow pans glide instead of stepping a whole pixel at a time).
+// EDGE is that margin while a frame is drawn that way (0 when the HUD shares the world's canvas).
+const WM = 1;
+let EDGE = 0;
+const fullRect = g => g.fillRect(-EDGE, -EDGE, CW + 2 * EDGE, CH + 2 * EDGE);
 const PM = 110;                      // world margin around the pitch (stands live here)
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 
@@ -75,7 +82,7 @@ function drawText(g, s, x, y, o) {
       if (textCache.size > 300) textCache.clear();
       const sc = o.sc || 1, pad = Math.max(1, sc >> 1) * 3;
       c = document.createElement('canvas'); c.width = textWidth(s, sc) + (o.bold ? clean(s).length : 0) + pad * 2; c.height = 7 * sc + pad * 2;
-      drawText(c.getContext('2d'), s, pad, pad, Object.assign({}, o, { noCache: true }));
+      drawText(ctx2d(c), s, pad, pad, Object.assign({}, o, { noCache: true }));
       c.pad = pad; textCache.set(key, c);
     }
     g.drawImage(c, x - c.pad, y - c.pad);
@@ -118,7 +125,7 @@ function panel(g, x, y, w, h, tone) {
 // ---------- advertising (invented 1980s brands, 112x10 pixel panels) ----------
 function makeAd(kind) {
   const c = document.createElement('canvas'); c.width = 112; c.height = 10;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   const F = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
   if (kind === 'leche') {
     // dairy: white board, royal blue lettering, two little pines, cow spots
@@ -171,7 +178,7 @@ let curLight = LIGHT.sunny;   // this match's (set in initFx)
 function makePitch(light) {
   const c = document.createElement('canvas');
   c.width = (W + PM * 2) * RS; c.height = (L + PM * 2) * RS;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   const R = (x, y, w, h) => g.fillRect(Math.round((x + PM) * RS), Math.round((y + PM) * RS), Math.round(w * RS), Math.round(h * RS));
   const P = (x, y, w, h) => g.fillRect(x, y, w, h);
   const r = rng(12345);
@@ -303,7 +310,7 @@ const netScenario = (u, high, hard) => (u < 0.4 ? 0 : u > 0.6 ? 2 : 1) * 4 + (hi
 function makeNetSheet(top) {
   const G = netGeom(top), { w, h } = G, P = NET_PAD, cw = w + 2 * P, ch = h + 2 * P;
   const sheet = document.createElement('canvas'); sheet.width = cw * (NET_FRAMES + 1); sheet.height = ch * NET_SCEN.length;
-  const sg = sheet.getContext('2d');
+  const sg = ctx2d(sheet);
   const rgba = (r, g, b, a) => ((Math.round(a * 255) << 24) | (b << 16) | (g << 8) | r) >>> 0;
   const MESH = rgba(236, 240, 236, 0.78), MESH_SH = rgba(176, 184, 190, 0.85);   // strand over grass / in the goal's shadow
   const ROPE = rgba(104, 110, 120, 1), SHADE = rgba(4, 16, 14, top ? 0.3 : 0.24);
@@ -587,7 +594,7 @@ function shadowSprite(w, h, ang) {
   const ca = Math.cos(ang), sa = Math.sin(ang);
   const cw = Math.ceil(Math.abs(w * ca) + Math.abs(h * sa)) + 2, ch = Math.ceil(Math.abs(w * sa) + Math.abs(h * ca)) + 2;
   const c = document.createElement('canvas'); c.width = cw; c.height = ch;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
     const px = x + 0.5 - cw / 2, py = y + 0.5 - ch / 2;
     const u = (px * ca + py * sa) / (w / 2), v = (-px * sa + py * ca) / (h / 2), d = u * u + v * v;
@@ -603,7 +610,7 @@ const SHADE_Y = 10, SHADE_X = 6;   // how far the stands' shadow reaches onto th
 function makeShade(light) {
   const c = document.createElement('canvas');
   c.width = (W + PM * 2) * RS; c.height = (L + PM * 2) * RS;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   const X = x => Math.round((x + PM) * RS), Y = y => Math.round((y + PM) * RS);
   const band = (x0, y0, x1, y1, a) => { g.fillStyle = `rgba(10,12,34,${a.toFixed(3)})`; g.fillRect(X(x0), Y(y0), X(x1) - X(x0), Y(y1) - Y(y0)); };
   // terraces: darker with every row back
@@ -638,14 +645,14 @@ function tiles(c) {
   const out = [];
   for (let y = 0; y < c.height; y += TILE) for (let x = 0; x < c.width; x += TILE) {
     const t = document.createElement('canvas'); t.width = Math.min(TILE, c.width - x); t.height = Math.min(TILE, c.height - y);
-    t.getContext('2d').drawImage(c, -x, -y); out.push({ c: t, x, y });
+    ctx2d(t).drawImage(c, -x, -y); out.push({ c: t, x, y });
   }
   return out;
 }
 function drawTiles(ctx, ts, X, Y) {
   for (const t of ts) {
     const x = X + t.x, y = Y + t.y;
-    if (x < CW && y < CH && x + t.c.width > 0 && y + t.c.height > 0) ctx.drawImage(t.c, x, y);
+    if (x < CW + EDGE && y < CH + EDGE && x + t.c.width > -EDGE && y + t.c.height > -EDGE) ctx.drawImage(t.c, x, y);
   }
 }
 
@@ -759,7 +766,7 @@ function patchImage(pt) {
   if (e && e.st === st) return e;
   const s = st / PATCH_STAGES, ext = Math.ceil(pt.ext * s) + 4, n = ext * 2 + 1;
   const c = document.createElement('canvas'); c.width = c.height = n;
-  const g = c.getContext('2d'), img = g.createImageData(n, n), px = new Uint32Array(img.data.buffer);
+  const g = ctx2d(c), img = g.createImageData(n, n), px = new Uint32Array(img.data.buffer);
   const h = (x, y, k) => hash3(x * 7 + k, y * 13 - k, pt.seed) / 4294967296;
   // a lumpy edge: the ellipse distance nudged by a coarse noise, so it isn't a perfect oval
   const lump = (x, y) => {
@@ -808,7 +815,7 @@ function drawPatches(ctx, G, ox, oy) {
   for (const pt of wxOf(G).patches) {
     const e = patchImage(pt); if (!e) continue;
     const X = Math.round((pt.x - e.ext) * RS) + ox, Y = Math.round((pt.y - e.ext) * RS) + oy, n = e.c.width * K2;
-    if (X > CW || Y > CH || X + n < 0 || Y + n < 0) continue;
+    if (X > CW + EDGE || Y > CH + EDGE || X + n < -EDGE || Y + n < -EDGE) continue;
     ctx.drawImage(e.c, X, Y, n, n);
   }
 }
@@ -817,7 +824,7 @@ function drawPatches(ctx, G, ox, oy) {
 function frames(rowsList, col) {
   return rowsList.map((rows, i) => {
     const c = document.createElement('canvas'); c.width = rows[0].length * K2; c.height = rows.length * K2;
-    const g = c.getContext('2d'); g.fillStyle = col[i] || col[col.length - 1];
+    const g = ctx2d(c); g.fillStyle = col[i] || col[col.length - 1];
     rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] !== '.') g.fillRect(x * K2, y * K2, K2, K2); });
     return c;
   });
@@ -846,7 +853,7 @@ function makeRain(w) {
   ];
   return spec.filter(q => q[2] >= 1).map(([tw, th, cnt, len, thick, col, speed, par]) => {
     const c = document.createElement('canvas'); c.width = tw; c.height = th;
-    const g = c.getContext('2d'); g.fillStyle = col;
+    const g = ctx2d(c); g.fillStyle = col;
     for (let i = 0; i < cnt; i++) {
       const x0 = Math.floor(R() * tw / 2) * 2, y0 = Math.floor(R() * th / 2) * 2;
       for (let k = 0; k < len; k += 2) {
@@ -864,7 +871,7 @@ function drawRain(ctx, w) {
   for (const L of fx.rain) {
     let oy = L.off - cam.y * RS * L.par, ox = L.off * L.slant - cam.x * RS * L.par;
     oy = ((Math.round(oy / 2) * 2) % L.h + L.h) % L.h; ox = ((Math.round(ox / 2) * 2) % L.w + L.w) % L.w;
-    for (let y = oy - L.h; y < CH; y += L.h) for (let x = ox - L.w; x < CW; x += L.w) ctx.drawImage(L.c, x, y);
+    for (let y = oy - L.h; y < CH + EDGE; y += L.h) for (let x = ox - L.w; x < CW + EDGE; x += L.w) ctx.drawImage(L.c, x, y);
   }
   ctx.restore();
 }
@@ -874,7 +881,7 @@ const floodCache = {};
 function floodShadow(len, wid) {
   const key = len + 'x' + wid; if (floodCache[key]) return floodCache[key];
   const n = Math.ceil(len * 2 + 6), c = document.createElement('canvas'); c.width = n; c.height = Math.ceil(n * 0.6);
-  const g = c.getContext('2d'), cx = n / 2, cy = c.height / 2;
+  const g = ctx2d(c), cx = n / 2, cy = c.height / 2;
   const dirs = [[0.86, 0.5], [-0.86, 0.5], [0.86, -0.5], [-0.86, -0.5]];
   for (let y = 0; y < c.height; y++) for (let x = 0; x < n; x++) {
     const px = x + 0.5 - cx, py = (y + 0.5 - cy) * 1.6;
@@ -899,7 +906,7 @@ function addDecal(x0, y0, x1, y1, mud, dc, final = true) {
   const d = Math.hypot(x1 - x0, y1 - y0); if (d < (dc ? 1 : 4)) return dc;
   const minX = Math.floor(Math.min(x0, x1)) - 4, minY = Math.floor(Math.min(y0, y1)) - 4;
   const c = document.createElement('canvas'); c.width = Math.ceil(Math.abs(x1 - x0)) + 9; c.height = Math.ceil(Math.abs(y1 - y0)) + 9;
-  const g = c.getContext('2d'), R = rng(hash3(x0 | 0, y0 | 0, 7));
+  const g = ctx2d(c), R = rng(hash3(x0 | 0, y0 | 0, 7));
   const core = mud ? 'rgba(84,57,31,0.8)' : 'rgba(24,70,30,0.42)', dark = mud ? 'rgba(60,40,22,0.85)' : 'rgba(20,60,26,0.5)',
     edge = mud ? 'rgba(108,78,48,0.55)' : 'rgba(30,84,34,0.26)';
   const nx = -(y1 - y0) / d, ny = (x1 - x0) / d;
@@ -925,7 +932,7 @@ function addDecal(x0, y0, x1, y1, mud, dc, final = true) {
 function drawDecals(ctx, ox, oy) {
   for (const dc of fx.decals) {
     const X = Math.round(dc.x * RS) + ox, Y = Math.round(dc.y * RS) + oy;
-    if (X > CW || Y > CH || X + dc.c.width * K2 < 0 || Y + dc.c.height * K2 < 0) continue;
+    if (X > CW + EDGE || Y > CH + EDGE || X + dc.c.width * K2 < -EDGE || Y + dc.c.height * K2 < -EDGE) continue;
     ctx.drawImage(dc.c, X, Y, dc.c.width * K2, dc.c.height * K2);
   }
 }
@@ -1000,11 +1007,11 @@ function flashLevel(t) {
 function drawSky(ctx, G, t) {
   const L_ = curLight, w = wxOf(G), fl = flashLevel(t);
   if (L_.tint && fl < 0.4) {
-    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = L_.tint; ctx.fillRect(0, 0, CW, CH); ctx.globalCompositeOperation = 'source-over';
+    ctx.globalCompositeOperation = 'multiply'; ctx.fillStyle = L_.tint; fullRect(ctx); ctx.globalCompositeOperation = 'source-over';
   }
-  if (L_.haze) { ctx.fillStyle = `rgba(186,196,212,${(L_.haze * (0.6 + 0.4 * w.rain / (w.cfg.rain || 1))).toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+  if (L_.haze) { ctx.fillStyle = `rgba(186,196,212,${(L_.haze * (0.6 + 0.4 * w.rain / (w.cfg.rain || 1))).toFixed(3)})`; fullRect(ctx); }
   if (fx.rain) drawRain(ctx, w);
-  if (fl > 0) { ctx.fillStyle = `rgba(236,242,255,${(fl * 0.6).toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+  if (fl > 0) { ctx.fillStyle = `rgba(236,242,255,${(fl * 0.6).toFixed(3)})`; fullRect(ctx); }
 }
 
 // fans' umbrellas: a domed canopy in two colours (or, in a storm, now and then blown inside out)
@@ -1015,7 +1022,7 @@ function brolly(c1, c2, inv) {
     ? ['o.............o', 'oa...........ao', '.oaA.......Aao.', '..oaAa...aAao..', '...ooaAoAaoo...', '......ooo......', '.......o.......', '.......o.......']
     : ['.....ooooo.....', '...ooaAaAaoo...', '..oaAaAaAaAao..', '.oaAaAaAaAaAao.', 'oaAaAaAaAaAaAao', 'ooo.ooo.ooo.ooo', '.......o.......', '.......o.......'];
   c = document.createElement('canvas'); c.width = 15; c.height = rows.length;
-  const g = c.getContext('2d'), pal = { o: OUTLINE, a: c1, A: c2 };
+  const g = ctx2d(c), pal = { o: OUTLINE, a: c1, A: c2 };
   rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] !== '.') {
     // panels: two columns of each colour; lit from the upper left
     let col = r[x] === 'o' ? OUTLINE : Math.floor((x + 1) / 2) % 2 ? c1 : c2;
@@ -1043,7 +1050,7 @@ const wxIconCache = {};
 function wxIcon(kind, f) {
   const key = kind + f; if (wxIconCache[key]) return wxIconCache[key];
   const rows = WX_ICON[kind], c = document.createElement('canvas'); c.width = 26; c.height = 18;
-  const g = c.getContext('2d');
+  const g = ctx2d(c);
   rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) {
     const ch = r[x]; if (ch === '.') continue;
     let yy = y;
@@ -1355,12 +1362,19 @@ function resetCam() { cam.x = W / 2; cam.y = L / 2; }
 // per-section CPU time for the ` readout (what the browser does with the commands later isn't counted)
 const prof = { on: false, t: 0, ms: {} };
 function mark(k) { if (!prof.on) return; const n = performance.now(); prof.ms[k] = (prof.ms[k] || 0) + n - prof.t; prof.t = n; }
-function draw(ctx, G, humanColors) {
+// opts.hud: a separate canvas (the view's size, transparent) for the HUD, laid over a world canvas WM pixels
+// bigger all round; then subpx says how far to slide the world canvas. opts.dt: real seconds since the last frame.
+const subpx = { x: 0, y: 0 };
+function draw(ctx, G, humanColors, opts) {
   if (prof.on) prof.t = performance.now();
+  const hud = (opts && opts.hud) || ctx, wallDt = (opts && opts.dt) || 1 / 60;
+  EDGE = hud !== ctx ? WM : 0;
+  ctx.setTransform(1, 0, 0, 1, EDGE, EDGE);
   spriteBudget = 6;
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = false; hud.imageSmoothingEnabled = false;
+  if (hud !== ctx) hud.clearRect(0, 0, CW, CH);
   if (!nets.top) { nets.top = makeNetSheet(true); nets.bottom = makeNetSheet(false); makeBalls(); }
-  if (!G) { ctx.fillStyle = '#0d130d'; ctx.fillRect(0, 0, CW, CH); return; }
+  if (!G) { ctx.fillStyle = '#0d130d'; fullRect(ctx); subpx.x = subpx.y = 0; return; }
   if (fx.G !== G) initFx(G);
   const dt = clamp(G.clock - fx.last, 0, 0.1); fx.last = G.clock;
   const t = G.clock;
@@ -1387,14 +1401,17 @@ function draw(ctx, G, humanColors) {
     const ps = G.teams[0].players.concat(G.teams[1].players);
     tx = ps.reduce((a, q) => a + q.x, 0) / ps.length; ty = ps.reduce((a, q) => a + q.y, 0) / ps.length;
   }
-  cam.x += (tx - cam.x) * 0.08; cam.y += (ty - cam.y) * 0.08;
+  const ease = 1 - Math.pow(0.92, clamp(wallDt, 0, 0.1) * 60);   // (8% of the way each 60th of a second, at any frame rate)
+  cam.x += (tx - cam.x) * ease; cam.y += (ty - cam.y) * ease;
   const cm = G.state === 'out' ? 18 : 0;   // let the camera follow a ball into the stands (not past the back row)
   cam.x = clamp(cam.x, VW / 2 - 72 - cm, W - VW / 2 + 72 + cm);
   cam.y = clamp(cam.y, VH / 2 - 92 - cm, L - VH / 2 + 92 + cm);
   const jx = fx.shake > 0 ? Math.round((Math.random() - 0.5) * fx.shake * 2) : 0;
   const jy = fx.shake > 0 ? Math.round((Math.random() - 0.5) * fx.shake * 2) : 0;
-  const ox = Math.round(CW / 2 - cam.x * RS) + jx, oy = Math.round(CH / 2 - cam.y * RS) + jy;
-  ctx.fillStyle = '#2a2c3a'; ctx.fillRect(0, 0, CW, CH);
+  const px = CW / 2 - cam.x * RS, py = CH / 2 - cam.y * RS;   // where the world's origin falls, to a fraction of a pixel
+  const ox = Math.round(px) + jx, oy = Math.round(py) + jy;
+  subpx.x = EDGE ? px - Math.round(px) : 0; subpx.y = EDGE ? py - Math.round(py) : 0;
+  ctx.fillStyle = '#2a2c3a'; fullRect(ctx);
   mark('fx');
   drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS);
   drawDecals(ctx, ox, oy); drawPatches(ctx, G, ox, oy); mark('pitch');   // (skid marks go under the water)
@@ -1475,11 +1492,11 @@ function draw(ctx, G, humanColors) {
   let fade = 0;
   if (G.state === 'halftime') fade = clamp((G.stateT - (S.HALFTIME_LEN - 0.9)) / 0.9, 0, 1);
   else if (G.half === 2 && G.state === 'setpiece' && G.sp.type === 'kickoff' && G.time < 1) fade = clamp(1 - G.sp.t / 0.7, 0, 1);
-  if (fade > 0) { ctx.fillStyle = `rgba(8,6,14,${fade.toFixed(3)})`; ctx.fillRect(0, 0, CW, CH); }
+  if (fade > 0) { ctx.fillStyle = `rgba(8,6,14,${fade.toFixed(3)})`; fullRect(ctx); }
   mark('fx');
-  drawRadar(ctx, G, players, humanColors);
-  drawHud(ctx, G, humanColors, t);
-  if (fx.replay) drawReplayHud(ctx);
+  drawRadar(hud, G, players, humanColors);
+  drawHud(hud, G, humanColors, t);
+  if (fx.replay) drawReplayHud(hud);
   mark('hud');
 }
 
@@ -1582,7 +1599,7 @@ function drawRadar(ctx, G, players, humanColors) {
   const rx = CW - rw - 12, ry = CH - rh - 12;
   if (!radarBg) {   // the panel and markings never change
     radarBg = document.createElement('canvas'); radarBg.width = rw + 10; radarBg.height = rh + 10;
-    const g = radarBg.getContext('2d'), bx = 5, by = 5;
+    const g = ctx2d(radarBg), bx = 5, by = 5;
     panel(g, bx - 3, by - 3, rw + 6, rh + 6);
     g.fillStyle = '#1f5a22'; g.fillRect(bx, by, rw, rh);
     g.fillStyle = 'rgba(255,255,255,0.3)';
@@ -1600,7 +1617,7 @@ function drawRadar(ctx, G, players, humanColors) {
 
 // menu logo
 function drawLogo(c, t) {
-  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  const g = ctx2d(c); g.imageSmoothingEnabled = false;
   g.clearRect(0, 0, c.width, c.height);
   const text = 'LINAFA 27', sc = 6, tw = textWidth(text, sc);
   const cyc = Math.floor((t || 0) * 10);
@@ -1608,6 +1625,6 @@ function drawLogo(c, t) {
     col: i => GOLD.map((col, r) => ((r + i * 2 + 20 - (cyc % 30)) === 0 ? '#ffffff' : col)), wave: { t: t || 0, speed: 3, amp: 2 } });
 }
 
-window.Render = { RS, CW, CH, prof, draw, resetCam, event, drawLogo, drawText, textWidth,
+window.Render = { RS, CW, CH, WM, subpx, prof, draw, resetCam, event, drawLogo, drawText, textWidth,
   replayStart, replayEnd, replayFrame, offsideStill, officials: () => fx.officials };
 })();

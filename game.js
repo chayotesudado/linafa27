@@ -6,17 +6,25 @@ const { W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT
 const HUMAN_COLORS = { p1: '#ffe14a', p2: '#5ce1ff' };
 
 const $ = id => document.getElementById(id);
-const cv = $('c'), ctx = cv.getContext('2d');
-cv.width = window.Render.CW; cv.height = window.Render.CH;
+// Two canvases: the world, a pixel bigger all round than the view and slid by the camera's leftover fraction
+// of a pixel each frame (a CSS transform), and the HUD laid over it, which stays put.
+const WM = window.Render.WM;
+const cv = $('c'), ctx = window.Sprites.ctx2d(cv, { alpha: false });   // (opaque: every frame paints the whole canvas)
+cv.width = window.Render.CW + 2 * WM; cv.height = window.Render.CH + 2 * WM;
 ctx.imageSmoothingEnabled = false;
+const hudCv = $('hud'), hctx = window.Sprites.ctx2d(hudCv);
+hudCv.width = window.Render.CW; hudCv.height = window.Render.CH;
 
+let scale = 1, slid = '';
 function fit() {
   // scale the 640x400 canvas to the window; snap to half steps above 1x to keep pixels even
   const R = window.Render;
   let s = Math.min(innerWidth / R.CW, (innerHeight - 8) / R.CH);
   if (s >= 1) s = Math.floor(s * 2) / 2;
+  scale = s; slid = '';
   $('wrap').style.width = Math.round(R.CW * s) + 'px';
   $('wrap').style.height = Math.round(R.CH * s) + 'px';
+  Object.assign(cv.style, { left: -WM * s + 'px', top: -WM * s + 'px', width: (R.CW + 2 * WM) * s + 'px', height: (R.CH + 2 * WM) * s + 'px' });
   document.documentElement.style.setProperty('--px', (s * R.RS) + 'px');   // HUD sizes are in 320-wide units
 }
 addEventListener('resize', fit); fit();
@@ -48,12 +56,21 @@ function drawBlended(G, a) {
     }
     saved.push([G, { clock: G.clock }]); G.clock = G._prevClock + (G.clock - G._prevClock) * a;
   }
-  try { R.draw(ctx, G, HUMAN_COLORS); } finally { for (const [o, cur] of saved) Object.assign(o, cur); }
+  try { drawWorld(G); } finally { for (const [o, cur] of saved) Object.assign(o, cur); }
+}
+let frameEl = 1 / 60;
+function drawWorld(G) {
+  R.draw(ctx, G, HUMAN_COLORS, { hud: hctx, dt: frameEl });
+  // slide the world canvas to where the camera really is, between whole pixels (rounded to a screen pixel)
+  const d = devicePixelRatio || 1, at = v => Math.round(v * scale * d) / d;
+  const t = `translate(${at(R.subpx.x)}px,${at(R.subpx.y)}px)`;
+  if (t !== slid) { cv.style.transform = t; slid = t; }
 }
 function render(el) {
   R.prof.on = showFps;
+  frameEl = el;
   if (S.G && replay) drawReplay(el);
-  else if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else R.draw(ctx, S.G, HUMAN_COLORS);
+  else if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else drawWorld(S.G);
   if (!showFps) return;
   fpsN++; fpsT += el; fpsWorst = Math.max(fpsWorst, el);
   if (fpsT >= 1) {
@@ -61,8 +78,8 @@ function render(el) {
     profText = Object.entries(R.prof.ms).map(([k, v]) => `${k} ${(v / fpsN).toFixed(1)}`).join('  ');
     R.prof.ms = {}; fpsN = 0; fpsT = 0; fpsWorst = 0;
   }
-  R.drawText(ctx, fpsText, 230, 14, { sc: 1, col: '#7dff7a', out: '#000000' });
-  if (profText) R.drawText(ctx, profText, 230, 24, { sc: 1, col: '#7dff7a', out: '#000000' });
+  R.drawText(hctx, fpsText + '  ' + window.Sprites.CANVAS_MODE.toUpperCase(), 230, 14, { sc: 1, col: '#7dff7a', out: '#000000' });
+  if (profText) R.drawText(hctx, profText, 230, 24, { sc: 1, col: '#7dff7a', out: '#000000' });
 }
 
 // ---------- input ----------
@@ -305,7 +322,7 @@ try { Snd.muted = stored('mute') === '1'; } catch (e) {}   // M is remembered be
 // thunder rolls in after each flash, later and softer the further off it struck. A rained-off crowd is quieter.
 const CROWD_BASE = { sunny: 0.05, overcast: 0.048, drizzle: 0.045, rain: 0.04, storm: 0.033 };
 const Weather = (() => {
-  let rain = null, wind = null, bus = null, on = false, hushed = false;
+  let rain = null, wind = null, bus = null, on = false, hushed = false, nextUpd = 0;
   const loop = c => { const s = c.createBufferSource(); s.buffer = Snd.noise; s.loop = true; return s; };
   return {
     start(w) {
@@ -332,6 +349,8 @@ const Weather = (() => {
     update(w) {
       if (!on || !w) return;
       const t = Snd.ctx.currentTime;
+      if (t < nextUpd) return;   // ten times a second is plenty (each call queues an automation event)
+      nextUpd = t + 0.1;
       if (rain) rain.g.gain.setTargetAtTime(0.025 + w.rain * 0.12, t, 0.3);
       if (wind) {
         const g = w.gust || 1;
@@ -737,12 +756,12 @@ function drawReplay(el) {
   if (r.still) {   // a freeze-frame: cuts in and out through black
     applyFrame(G, r.frames[0]);
     R.replayFrame(clamp(Math.max(1 - r.wall / 0.2, 1 - (OFF_STILL - r.wall) / 0.2), 0, 1), r.wall);
-    R.draw(ctx, G, HUMAN_COLORS); return;
+    drawWorld(G); return;
   }
   applyFrame(G, r.frames[i], r.frames[i + 1], r.pos - i);
   const left = (n - 1 - r.pos) / 60;
   R.replayFrame(clamp(Math.max(1 - r.wall / 0.25, 1 - left / 0.2), 0, 1), r.wall);
-  R.draw(ctx, G, HUMAN_COLORS);
+  drawWorld(G);
 }
 
 // ---------- menu / loop ----------

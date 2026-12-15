@@ -37,7 +37,7 @@ Controller first, with the FIFA button layout. Pad 1 plays for P1 and pad 2 for 
 - **Penalties:** you take your own, and there's no marker: working out how to place one, and how hard to hit it, is part of the game. Facing one, you're the keeper: push the stick left or right to dive (a kick button stands him up big in the middle). Go too early and the taker will put it the other way.
 - The menu works with a pad too: d-pad/stick up and down to move, left and right to change an option, ✕/A or Start to kick off.
 - The menu plays an 8-bit samba. It starts straight away if the browser allows autoplay; otherwise on the first click or key press anywhere (the menu shows a hint until then).
-- Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD).
+- Esc (or Start) pauses (the game also pauses itself if you switch tab or window), M mutes (in the menu too, and it's remembered), ` (backtick) shows the frame rate and the average milliseconds per frame spent in each part (sim, pitch, crowd, players, effects, HUD). It also says which canvas is in use: CPU or GPU.
 - Every goal is shown again in a replay (the finish in slow motion) before the kick-off. Any other key or button skips it, and the half-time and full-time scenes too.
 
 The game runs at 80% of real time (`SPEED` in `game.js`).
@@ -77,6 +77,8 @@ Every style is the same set of knobs (line height, pressing zone and counter-pre
 - `sprites.js`: player sprites (16x22 pixel art drawn at 2x, see `SCALE`), the crowd and the ball, all in the style of the sprite sheet. Standing and running use the hand-drawn grids from the sprite sheet (8 directions, 7 hairstyles, moustache/beard). Every other animation comes from the pose rig: a small 3D skeleton posed by joint angles, drawn in the same style with the hand-drawn head stamped on. Add an animation by adding a case to `poseParams`.
 - `render.js`: stadium, crowd behaviour, officials, particles, the pixel-font HUD and banners. 640×400, 2 screen pixels per world unit.
 - `game.js`: input, synthesised sound and jingles, menus, the demo match, the main loop.
+
+Canvases: Firefox draws everything on CPU canvases. Its GPU canvas is slow with this many small blits and can't do the bad-weather `multiply` tint on the GPU, while its CPU canvas draws a frame in about a millisecond. Other browsers use the GPU. Add `?canvas=cpu` or `?canvas=gpu` to the URL to force one or the other (`CANVAS_MODE` in `sprites.js`). The world is drawn on a canvas a pixel bigger all round than the view and slid by fractions of a pixel with a CSS transform, so slow camera pans glide. The HUD has its own canvas on top.
 
 ## Weather
 Pick it in the menu, or leave it on Random (rainy-season odds: sunny 30%, overcast 20%, drizzle 20%, rain 18%, storm 12%). Its local name comes up at kick-off, and an icon sits by the clock.
