@@ -320,14 +320,27 @@ function lines(pt, q, seed) {
 
 // ---------- each venue's ground: a colour for every world unit ----------
 // x, y in world units; base: the weather's grass; wet: the sim's wetness; v: the venue (the slope's side)
-const goalWear = (x, y, rx, ry) => Math.exp(-(((x - W / 2) / rx) ** 2) - ((Math.min(Math.abs(y), Math.abs(L - y)) / ry) ** 2));
-const centreWear = (x, y, r) => Math.exp(-((Math.hypot(x - W / 2, y - L / 2) / r) ** 2));
 const inPitch = (x, y, m) => x > -m && x < W + m && y > -m && y < L + m;
+// Where the game gets played, from 0 (the corners and the flanks: nobody goes there) to 1: the six-yard boxes
+// worst of all (keepers, scrambles, every corner and goal kick), the box round the penalty spot, the centre
+// circle, and a channel down the middle from end to end. Each ground wears through where this is high first.
+const playHeat = (x0, y0) => {
+  if (!inPitch(x0, y0, 4)) return 0;
+  // (warped by a slow noise, so the worn areas come out ragged, never circles or a ruled strip)
+  const x = x0 + (vnoise(x0, y0, 46, 32) - 0.5) * 56, y = y0 + (vnoise(x0, y0, 46, 33) - 0.5) * 56;
+  const dx = x - W / 2, d = Math.max(0, Math.min(y, L - y));   // across from the middle; out from the nearer goal line
+  const six = Math.exp(-((dx / (tk.SIX_W * 0.55)) ** 2) - ((d / (tk.SIX_D * 1.3)) ** 2));
+  const box = Math.exp(-((dx / (tk.BOX_W * 0.34)) ** 2) - (((d - tk.SPOT_D * 0.75) / (tk.BOX_D * 0.65)) ** 2));
+  const mid = Math.exp(-((Math.hypot(dx, y - L / 2) / (tk.CIRCLE_R * 1.5)) ** 2));
+  // the channel between the boxes wanders a little, and pinches in halfway between the box and the circle
+  const sw = W * (0.15 + 0.06 * Math.cos(4 * Math.PI * y / L)), sx = dx + (vnoise(0, y, 160, 31) - 0.5) * 70;
+  const spine = Math.exp(-((sx / sw) ** 2));
+  return 1 - (1 - six) * (1 - box * 0.8) * (1 - mid * 0.85) * (1 - spine * 0.42);
+};
 const GROUND = {
   plaza(x, y, base, wet) {
-    // bare earth worn in everywhere they play; grass hangs on along the touchlines and in the corners
-    const ex = clamp(Math.min(x, W - x) / (W / 2), 0, 1), ey = clamp(Math.min(y, L - y) / (L / 2), 0, 1);
-    let gs = fbm(x, y, 22, 11) + 0.7 * (1 - ex) ** 4 + 0.3 * (1 - ey) ** 5 - 0.84 - goalWear(x, y, 45, 50) * 0.7 - centreWear(x, y, 80) * 0.4 + ragged(x, y, 21);
+    // bare earth worn in everywhere they play; grass hangs on out on the flanks and in the corners
+    let gs = (fbm(x, y, 22, 11) - 0.5) * 0.9 + 0.2 - playHeat(x, y) * 1.25 + ragged(x, y, 21);
     if (!inPitch(x, y, 2)) gs += 0.1;
     if (gs > 0.04) return grass(x, y, base, { tone: C('#8a8a3a'), toneK: 0.3, k: 0.92 });
     if (gs > -0.03) return grass(x, y, base, { k: 0.8, tone: C('#8a7a40'), toneK: 0.5 });   // threadbare
@@ -335,7 +348,7 @@ const GROUND = {
   },
   barrio(x, y, base, wet) {
     // long, patchy grass, longest along the edges; the goalmouths and a few patches worn to the earth
-    let bare = goalWear(x, y, 40, 40) * 0.9 + centreWear(x, y, 45) * 0.45 + (0.4 - fbm(x, y, 30, 12)) * 2.6 - 0.12 + ragged(x, y, 22);
+    let bare = playHeat(x, y) * 1.05 + (0.42 - fbm(x, y, 30, 12)) * 1.6 - 0.42 + ragged(x, y, 22);
     if (!inPitch(x, y, 0)) bare -= 0.4;
     if (bare > 0.05) return dirt(x, y, wet);
     if (bare > -0.03) return grass(x, y, base, { k: 0.8, tone: C('#7a6a3a'), toneK: 0.45 });
@@ -346,7 +359,7 @@ const GROUND = {
   playa(x, y, base, wet) {
     // thin, sunburnt grass over sand, giving out in the goalmouths and the middle; sand all round
     if (!inPitch(x, y, 6)) return sand(x, y, wet);
-    const gs = fbm(x, y, 26, 13) - 0.46 - goalWear(x, y, 50, 55) * 0.5 - centreWear(x, y, 55) * 0.25 + ragged(x, y, 23);
+    const gs = (fbm(x, y, 26, 13) - 0.5) * 1.1 + 0.28 - playHeat(x, y) * 0.95 + ragged(x, y, 23);
     if (gs > 0.03) return grass(x, y, base, { tone: C('#a8a050'), toneK: 0.4, k: 1 });
     if (gs > -0.03) return grass(x, y, base, { tone: C('#c0ac68'), toneK: 0.6, k: 1.05 });
     return sand(x, y, wet);
@@ -355,13 +368,13 @@ const GROUND = {
     // lush, lumpy grass on a hillside: lighter up the slope, darker down it, and every lump catches the light
     // (the light catches the uphill side of every lump: a lump's slope, from two samples of the noise)
     const up = (v.slope < 0 ? x / W : 1 - x / W) - 0.5, n0 = vnoise(x, y, 16, 14), lit = (vnoise(x - 3, y - 3, 16, 14) - n0) * 4;
-    const bare = goalWear(x, y, 34, 34) * 0.8 - 0.55 + fbm(x, y, 20, 15) * 0.25 + ragged(x, y, 24);
+    const bare = playHeat(x, y) * 0.9 - 0.6 + (fbm(x, y, 20, 15) - 0.5) * 0.8 + ragged(x, y, 24);
     if (inPitch(x, y, 3) && bare > 0) return mixc(RED_SOIL[0], RED_SOIL[1], fbm(x, y, 6, 16));
     return grass(x, y, base, { k: 1 + up * 0.22 + lit * 0.22 + (n0 - 0.5) * 0.06, tone: C('#2a6a3a'), toneK: 0.15, s: 24 });
   },
   liceo(x, y, base, wet) {
     // dry, yellowing grass with big bare patches where every break time is played
-    let bare = (0.42 - fbm(x, y, 34, 17)) * 2.2 + goalWear(x, y, 42, 48) * 0.7 + centreWear(x, y, 50) * 0.3 - 0.1 + ragged(x, y, 25);
+    let bare = playHeat(x, y) * 1.15 + (0.42 - fbm(x, y, 34, 17)) * 1.8 - 0.32 + ragged(x, y, 25);
     if (!inPitch(x, y, 0)) bare -= 0.15;
     if (bare > 0.04) return dirt(x, y, wet);
     if (bare > -0.03) return grass(x, y, base, { tone: C('#b8a058'), toneK: 0.65 });
@@ -373,7 +386,7 @@ const GROUND = {
     let c = grass(x, y, base, { k: 0.9 + (tus > 0.66 ? 0.1 : tus < 0.28 ? -0.05 : 0), tone: clover > 0.7 ? C('#3a7a3a') : C('#6a7a30'), toneK: 0.18, s: 16 });
     if (tus > 0.74 && pr(x, y, 25) < 0.3) c = mul(c, 1.12);
     if (pr(x, y, 27) < 0.0012) c = C('#5a4026');   // a cow pat
-    if (goalWear(x, y, 30, 26) + ragged(x, y, 26) > 0.6) c = dirt(x, y, wet);   // trodden bare in front of goal
+    if (playHeat(x, y) * 0.75 + (0.5 - vnoise(x, y, 14, 30)) * 0.3 + ragged(x, y, 26) > 0.5) c = dirt(x, y, wet);   // trodden bare where they play
     return c;
   },
 };
