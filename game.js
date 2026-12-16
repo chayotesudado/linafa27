@@ -657,6 +657,7 @@ function handleEvents() {
       case 'throwin': Snd.thump(240, 0.03, 0.12); break;
       case 'board': Snd.thump(130, 0.1, Math.min(0.45, 0.1 + e.data / 400)); break;
       case 'crowdball': Snd.swell(0.15, 1.0); break;
+      case 'netout': Snd.burst(900, 0.12, 0.12, 'bandpass'); Snd.thump(150, 0.05, 0.12); break;   // a soft swish into the outside of the net
       case 'post': Snd.thump(600, 0.15, 0.4); Snd.burst(3000, 0.1, 0.2, 'highpass'); Snd.swell(0.2, 1.5); break;
       case 'tackle': case 'foul': Snd.burst(500, 0.08, 0.25); break;
       case 'stop':

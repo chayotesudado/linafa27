@@ -1913,8 +1913,10 @@ function updatePlayer(p, dt) {
     else ai(p, dt);
     if (wx.grip && G.state === 'play' && p.state === 'ok') traction(p, ovx, ovy, dt);
   }
+  const ox0 = p.x, oy0 = p.y;
   p.x = clamp(p.x + p.vx * dt, -15, W + 15);
   p.y = clamp(p.y + p.vy * dt, -15, L + 15);
+  if (G.state === 'setpiece' && p.team.human && p.team.human.player === p) keepOut(p, dt, ox0, oy0);
   p.anim += Math.hypot(p.vx, p.vy) * dt;
   if (p.sprintT !== G.clock && p.energy < 1) {   // every player's legs recover while he isn't sprinting
     p.energy = Math.min(1, p.energy + SPRINT_GAIN * (0.5 + p.st.stamina / 100) * dt); if (p.energy > 0.35) p.tired = false;
@@ -1963,6 +1965,7 @@ function traction(p, ovx, ovy, dt) {
 // ---------- ball ----------
 function updateBall(dt) {
   const b = G.ball;
+  b._pz = b.z;
   b.noTouchT -= dt; if (b.noTouchT <= 0) b.noTouchP = null;
   b.flightT -= dt;
   if (b.owner) {
@@ -2038,8 +2041,47 @@ function updateBall(dt) {
   const py = b.y, px = b.x;
   b.x += b.vx * dt; b.y += b.vy * dt; b.roll += Math.hypot(b.vx, b.vy) * dt;
   goalFrame(b, py);
+  netWalls(b, px, py);
   if (G.state === 'out' || (G.state === 'goal' && !b.inNet)) outOfBounds(b, px, py);
   else if (G.state === 'halftime' || G.state === 'fulltime') backStop(b);   // (still rolling at the whistle)
+}
+
+// The nets from the outside (and from inside, once it's in there without a goal: through a hole, say): a ball
+// coming back off the boards, or a shot that clipped the side netting, hits the back, the sides or the roof
+// and drops dead against it, unless it finds a hole. A goal's own ball (inNet) is handled by updateBall.
+function netWalls(b, px, py) {
+  if (b.inNet || b.owner || G.venue.net === 'none' || b.z >= GOAL_H + 1) return;
+  const below = b.z < GOAL_H - 1;   // (under the bar: the back and the sides; above it, only the roof)
+  const xl = W / 2 - GOAL_W / 2, xr = W / 2 + GOAL_W / 2, sp = Math.hypot(b.vx, b.vy);
+  for (const top of [true, false]) {
+    const g0 = top ? 0 : L, gb = top ? -GOAL_D : L + GOAL_D, ylo = Math.min(g0, gb), yhi = Math.max(g0, gb);
+    const hit = (u, part) => emit('netout', { top, u: clamp(u, 0, 1), part, hard: sp > 120 * PACE });
+    // the back
+    if ((py - gb) * (b.y - gb) < 0 || (b.y === gb && py !== gb)) {
+      const f = (gb - py) / ((b.y - py) || 1e-6), x = px + (b.x - px) * f;
+      if (x > xl && x < xr && below) {
+        const hs = G.venue.holes && G.venue.holes[top ? 'top' : 'bottom'];
+        const hole = hs && hs.find(([u, hz, rx, rz]) => ((x - (xl + u * GOAL_W)) / (rx - 1)) ** 2 + ((b.z - hz) / (rz - 1)) ** 2 < 1);
+        if (!hole) { b.y = gb + Math.sign(py - gb) * 0.6; b.vy *= -0.18; b.vx *= 0.55; b.vz *= 0.5; b.spin = 0; hit((x - xl) / GOAL_W, 'back'); }
+      }
+    }
+    // the sides
+    for (const sx of [xl, xr]) {
+      if ((px - sx) * (b.x - sx) >= 0) continue;
+      const f = (sx - px) / ((b.x - px) || 1e-6), y = py + (b.y - py) * f;
+      if (y > ylo + 0.3 && y < yhi - 0.3 && below) { b.x = sx + Math.sign(px - sx) * 0.6; b.vx *= -0.18; b.vy *= 0.55; b.vz *= 0.5; b.spin = 0; hit(sx === xl ? 0.1 : 0.9, 'side'); }
+    }
+    // the roof: it drops onto the top of the net and bobbles off it
+    if (b.x > xl && b.x < xr && b.y > ylo && b.y < yhi && b._pz >= GOAL_H && b.z < GOAL_H && b.vz < 0) {
+      b.z = GOAL_H;
+      if (b.vz < -25) { b.vz = -b.vz * 0.25; b.vx *= 0.7; b.vy *= 0.7; hit((b.x - xl) / GOAL_W, 'roof'); }
+      else {   // come to rest on it: the net sags and it rolls off the nearest edge
+        const ex = b.x - W / 2, ey = b.y - (g0 + gb) / 2, edge = Math.abs(ex) / (GOAL_W / 2) > Math.abs(ey) / (GOAL_D / 2);
+        const roll = 30 * PACE;
+        b.vz = 0; if (edge) b.vx = Math.sign(ex || 1) * Math.max(Math.abs(b.vx), roll); else b.vy = Math.sign(gb - g0) * Math.max(Math.abs(b.vy), roll);
+      }
+    }
+  }
 }
 
 function goalFrame(b, py) {
@@ -2262,6 +2304,47 @@ function restartSpot(p, R) {
   } else if (kind === 'penalty') { const d = dist(h, ball) || 1; if (d < TEN_YARDS + 2) h = { x: ball.x + (h.x - ball.x) / d * (TEN_YARDS + 2), y: ball.y + (h.y - ball.y) / d * (TEN_YARDS + 2) }; }
   return { x: clamp(h.x, 6, W - 6), y: clamp(h.y, 6, L - 6) };
 }
+// At a restart, the man you control can't go where the rules say he can't (the CPU's men already keep out):
+// the other half and the centre circle at a kick-off, ten yards from the ball at the other side's free kick or
+// corner (a little less at a throw), out of the box at their goal kick, out of the box and the D at a penalty.
+// Just over the line he's stopped at it; standing well inside when the whistle went, he walks out.
+function legalSpot(p, x0, y0) {
+  const sp = G.sp, t = p.team, ball = { x: sp.x, y: sp.y };
+  if (sp.taker === p || p.state !== 'ok') return null;
+  let x = x0, y = y0;
+  const away = (cx, cy, r) => {
+    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
+    if (d >= r) return;
+    const [ux, uy] = d > 0.01 ? [dx / d, dy / d] : [0, cy < L / 2 ? 1 : -1];
+    x = cx + ux * r; y = cy + uy * r;
+  };
+  if (sp.type === 'kickoff') {
+    const own = ownGoalY(t) === 0 ? -1 : 1;   // the half he defends
+    if ((y - L / 2) * own < 2) y = L / 2 + own * 2;
+    away(W / 2, L / 2, CIRCLE_R + 2);
+  } else if (sp.type === 'penalty') {
+    if (G.pen && G.pen.gk === p) return null;
+    const D = sp.team.opp, gy = ownGoalY(D);
+    if (inOwnBox(D, x, y)) y = gy === 0 ? BOX_D + 2 : L - BOX_D - 2;
+    away(ball.x, ball.y, TEN_YARDS + 2);
+  } else if (t !== sp.team) {
+    if (sp.type === 'goalkick' && inOwnBox(sp.team, x, y)) { const gy = ownGoalY(sp.team); y = gy === 0 ? BOX_D + 2 : L - BOX_D - 2; }
+    away(ball.x, ball.y, sp.type === 'throw' ? ps(24) : TEN_YARDS);
+  } else return null;
+  return x === x0 && y === y0 ? null : { x, y };
+}
+function keepOut(p, dt, ox, oy) {
+  const q0 = legalSpot(p, ox, oy), d0 = q0 ? Math.hypot(q0.x - ox, q0.y - oy) : 0;
+  if (q0 && d0 >= 3) {   // he was well inside when the whistle went: he walks out, whatever the stick says
+    const s = Math.min(d0, pace(p) * 0.8 * dt);
+    p.x = ox + (q0.x - ox) / d0 * s; p.y = oy + (q0.y - oy) / d0 * s;
+    p.vx = (q0.x - ox) / d0 * pace(p) * 0.8; p.vy = (q0.y - oy) / d0 * pace(p) * 0.8;
+    return;
+  }
+  const q = legalSpot(p, p.x, p.y);
+  if (q) { p.x = q.x; p.y = q.y; }   // outside, or as good as: held at the line
+}
+
 // cards are shown at the next stoppage: the ref walks over and holds it up; a red means off you go
 const cardBusy = () => !!G.cardShow || G.pendingCards.length > 0;
 // put a card in the book: a yellow on a man already booked is his second, and off he goes

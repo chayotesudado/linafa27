@@ -309,7 +309,11 @@ function netGeom(top) {
 }
 const NET_SCEN = [];
 for (const pos of [0.25, 0.5, 0.75]) for (const high of [0, 1]) for (const hard of [0, 1]) NET_SCEN.push({ pos, high, hard });
+// and three more for a ball that hits the net from outside (off the boards, the side netting): it pokes the net
+// in toward the goal, softly, and it shivers back
+for (const pos of [0.15, 0.5, 0.85]) NET_SCEN.push({ pos, high: 0, hard: 0, out: true });
 const netScenario = (u, high, hard) => (u < 0.4 ? 0 : u > 0.6 ? 2 : 1) * 4 + (high ? 2 : 0) + (hard ? 1 : 0);
+const netOutScenario = u => 12 + (u < 0.35 ? 0 : u > 0.65 ? 2 : 1);
 function makeNetSheet(top, style, venueHoles) {
   style = style || {};
   const G = netGeom(top), { w, h } = G, P = NET_PAD, cw = w + 2 * P, ch = h + 2 * P;
@@ -378,7 +382,7 @@ function makeNetSheet(top, style, venueHoles) {
   };
   NET_SCEN.forEach((sc, r) => {
     sg.putImageData(cell(sc, 0), 0, r * ch);
-    for (let f = 0; f < NET_FRAMES; f++) sg.putImageData(cell(sc, NET_KEYS[f] * (sc.hard ? 12 : 7)), (f + 1) * cw, r * ch);
+    for (let f = 0; f < NET_FRAMES; f++) sg.putImageData(cell(sc, NET_KEYS[f] * (sc.out ? -5 : sc.hard ? 12 : 7)), (f + 1) * cw, r * ch);
   });
   return { sheet, cw, ch, h };
 }
@@ -388,7 +392,7 @@ function drawGoal(g, ox, oy, top, t) {
   const K = SP.SCALE;
   // a goal makes the whole frame shudder for a moment
   const na = fx.netAnim && fx.netAnim.top === top ? fx.netAnim : null;
-  const f = na ? Math.floor((t - na.t0) * NET_FPS) : -1, vib = f >= 0 && f < NET_VIB.length ? NET_VIB[f] : 0;
+  const f = na ? Math.floor((t - na.t0) * NET_FPS) : -1, vib = f >= 0 && f < NET_VIB.length && !na.out ? NET_VIB[f] : 0;
   const x0 = Math.round((W / 2 - GOAL_W / 2) * RS) + ox + vib, x1 = x0 + (GOAL_W - 1) * K;
   const H = GOAL_H * K, D = GOAL_D * K;
   const net = top ? nets.top : nets.bottom;
@@ -1334,6 +1338,8 @@ function event(e, G) {
       break;
     }
     case 'board': if (e.data > 60) fx.shake = Math.max(fx.shake, 1); break;
+    // a ball against the outside of the net: it pokes in and shivers back (not over a goal's own bulge)
+    case 'netout': if (nets.top && (!fx.netAnim || fx.netAnim.out || G.clock - fx.netAnim.t0 > 1.3)) fx.netAnim = { top: e.data.top, t0: G.clock, scen: netOutScenario(e.data.u), out: true }; break;
     // it went out through a hole in the net: no bulge, the net just shivers (the tail of a soft one)
     case 'nethole': if (fx.netAnim) { fx.netAnim.scen &= ~1; fx.netAnim.t0 = G.clock - 8 / NET_FPS; } break;
     case 'bounce': case 'bobble': if (dusty()) puff(b.x, b.y, e.type === 'bobble' ? 2 : 3, 2.2, 5); break;
@@ -1768,9 +1774,27 @@ function draw(ctx, G, humanColors, opts) {
   drawCrowd(ctx, G, ox, oy, t);
   if (fx.critters.length) venueArt().drawCritters(ctx, fx.critters, ox, oy, RS, SP.SCALE, CW + EDGE, CH + EDGE);
   mark('crowd');
+  const SX = x => Math.round(x * RS) + ox, SY = y => Math.round(y * RS) + oy;
+  // ball position (in hands for keeper / throw-ins)
+  let bx = b.x, by = b.y, bz = b.z;
+  if (b.owner && G.state === 'play' && b.owner.role === 'GK') { bx = b.owner.x + b.owner.fx * 2; by = b.owner.y + 0.5; bz = 10; }
+  if (G.state === 'setpiece' && G.sp.type === 'throw' && b.owner === G.sp.taker) {
+    const o = b.owner, back = o._windup ? 2.5 : 0;                        // behind the head on the wind-up
+    bx = o.x - o.fx * back; by = o.y - o.fy * back + 0.5; bz = o._windup ? 19 : 21;
+  }
+  const ballShadow = () => { const bs = shadowSprite(bz > 10 ? 9 : 13, 4); ctx.drawImage(bs, SX(bx) - (bs.width >> 1) + (curLight.sun ? Math.round(bz * 0.4) : 0), SY(by) - 2); };
+  const drawBall = () => {
+    const c = ballSprites[Math.floor(b.roll / 2.2) % 4];
+    const wet = bz < 1 && wxOf(G).patches.length ? S.surface(bx, by)[0] : 0, cut = wet > 0.3 ? 2 * K2 : 0;   // sitting in a puddle
+    const X = SX(bx) - (c.width >> 1), Y = SY(by) - Math.round(bz * RS) - c.height + 1;
+    ctx.drawImage(c, 0, 0, c.width, c.height - cut, X, Y, c.width, c.height - cut);
+    if (cut) { const r = RING_F[1 + (Math.floor(t * 5) & 1)]; ctx.drawImage(r, SX(bx) - (r.width >> 1), Y + c.height - cut - (r.height >> 1)); }
+  };
+  // behind the top goal (back off the boards, through a hole), the net is between it and us: drawn first
+  const behindTop = by < -GOAL_D + 0.5 && Math.abs(bx - W / 2) < GOAL_W / 2 + 6 && bz < GOAL_H + 3;
+  if (behindTop) { ballShadow(); drawBall(); }
   drawGoal(ctx, ox, oy, true, t);
   drawTiles(ctx, fx.shade, ox - PM * RS, oy - PM * RS); mark('pitch');
-  const SX = x => Math.round(x * RS) + ox, SY = y => Math.round(y * RS) + oy;
 
   const players = G.teams[0].players.concat(G.teams[1].players);
   const people = players.concat(G.offPitch || [], fx.officials);
@@ -1785,15 +1809,7 @@ function draw(ctx, G, humanColors, opts) {
       ctx.drawImage(s, SX(p.x) - (s.width >> 1), SY(p.y) - (s.height >> 1));
     }
   }
-  // ball position (in hands for keeper / throw-ins)
-  let bx = b.x, by = b.y, bz = b.z;
-  if (b.owner && G.state === 'play' && b.owner.role === 'GK') { bx = b.owner.x + b.owner.fx * 2; by = b.owner.y + 0.5; bz = 10; }
-  if (G.state === 'setpiece' && G.sp.type === 'throw' && b.owner === G.sp.taker) {
-    const o = b.owner, back = o._windup ? 2.5 : 0;                        // behind the head on the wind-up
-    bx = o.x - o.fx * back; by = o.y - o.fy * back + 0.5; bz = o._windup ? 19 : 21;
-  }
-  const bs = shadowSprite(bz > 10 ? 9 : 13, 4);
-  ctx.drawImage(bs, SX(bx) - (bs.width >> 1) + (curLight.sun ? Math.round(bz * 0.4) : 0), SY(by) - 2);
+  if (!behindTop) ballShadow();
   // raindrops landing, and rings on the puddles
   for (const d of fx.drops) {
     const fr = d.ring ? RING_F : SPLASH_F, f = Math.floor((fx.last - d.t0) * SPLASH_FPS); if (f < 0 || f >= fr.length) continue;
@@ -1802,17 +1818,12 @@ function draw(ctx, G, humanColors, opts) {
   for (const q of fx.parts) if (!q.conf && !q.puff) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), q.size, q.size); }
 
   const ents = people.map(p => ({ y: p.y, p }));
-  ents.push({ y: by + 0.1, ball: true });
+  if (!behindTop) ents.push({ y: by + 0.1, ball: true });
   ents.push({ y: L + 0.01, goal: true });
   ents.sort((a, c) => a.y - c.y);
   for (const e of ents) {
-    if (e.ball) {
-      const c = ballSprites[Math.floor(b.roll / 2.2) % 4];
-      const wet = bz < 1 && wxOf(G).patches.length ? S.surface(bx, by)[0] : 0, cut = wet > 0.3 ? 2 * K2 : 0;   // sitting in a puddle
-      const X = SX(bx) - (c.width >> 1), Y = SY(by) - Math.round(bz * RS) - c.height + 1;
-      ctx.drawImage(c, 0, 0, c.width, c.height - cut, X, Y, c.width, c.height - cut);
-      if (cut) { const r = RING_F[1 + (Math.floor(t * 5) & 1)]; ctx.drawImage(r, SX(bx) - (r.width >> 1), Y + c.height - cut - (r.height >> 1)); }
-    } else if (e.goal) drawGoal(ctx, ox, oy, false, t);
+    if (e.ball) drawBall();
+    else if (e.goal) drawGoal(ctx, ox, oy, false, t);
     else {
       const c = drawPlayer(ctx, e.p, SX(e.p.x), SY(e.p.y), G, t);
       if (!c) continue;
@@ -1838,7 +1849,15 @@ function draw(ctx, G, humanColors, opts) {
     const K = SP.SCALE, X = SX(p.x) - K * 4, top = SY(p.y) - SP.AY * K + 20 * K - (p.jump > 0 ? 6 : 0) + (Math.floor(t * 4) % 2) * K;
     const col = (humanColors && humanColors[h.src]) || '#ffe14a';
     pixelArt(ctx, MARKER, { o: OUTLINE, h: shade(col, 0.45), c: col, s: shade(col, -0.3) }, X, top - 5 * K, K);
-    if (h.charging) {   // shot power: fills left to right, yellow to red
+    const pen = G.sp && G.sp.type === 'penalty' && G.sp.taker === p && G.state === 'setpiece' && G.sp.t > 0.6;
+    if (pen || (fx.penGauge && fx.penGauge.p === p && t < fx.penGauge.until)) {
+      // taking a penalty: a longer gauge, up from the moment he's ready, filling while the button's held and
+      // holding the power picked through the run-up and a moment after; the top cells blaze it over the bar
+      if (pen) fx.penGauge = { p, until: t + 0.9, pw: h.charging ? clamp(h.fireT / (h.chargeMax || 1), 0, 1) : h.pk && h.pk.run ? h.pk.pw : 0 };
+      const n = Math.round(fx.penGauge.pw * 17);
+      pixelArt(ctx, bar(17, n, i => (i < 9 ? 'y' : i < 14 ? 'r' : 'R')), { o: OUTLINE, e: '#3a3448', y: '#ffe14a', r: '#ff9a2a', R: '#ff4a4a' }, X - 6 * K, top - 10 * K, K);
+      ctx.fillStyle = '#ff4a4a'; ctx.fillRect(X - 6 * K + 15 * K, top - 11 * K, 4 * K, K);   // (where over the bar starts)
+    } else if (h.charging) {   // shot power: fills left to right, yellow to red
       const n = Math.round(clamp(h.fireT / (h.chargeMax || S.CHARGE_TIME), 0, 1) * 13);   // (a shot or a long ball)
       pixelArt(ctx, bar(13, n, i => (i < 5 ? 'y' : i < 10 ? 'r' : 'R')), { o: OUTLINE, e: '#3a3448', y: '#ffe14a', r: '#ff9a2a', R: '#ff4a4a' }, X - 3 * K, top - 9 * K, K);
     } else if (p.energy < 0.995) {   // this player's sprint legs left (red while they recover from empty)
