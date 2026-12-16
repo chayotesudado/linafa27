@@ -78,6 +78,7 @@ Every style is the same set of knobs (line height, pressing zone and counter-pre
 ## Files
 - `sim.js`: match simulation (physics, rules, AI). No DOM code, so it runs headless.
 - `sprites.js`: player sprites (16x22 pixel art drawn at 2x, see `SCALE`), the crowd and the ball, all in the style of the sprite sheet. Standing and running use the hand-drawn grids from the sprite sheet (8 directions, 7 hairstyles, moustache/beard). Every other animation comes from the pose rig: a small 3D skeleton posed by joint angles, drawn in the same style with the hand-drawn head stamped on. Add an animation by adding a case to `poseParams`.
+- `venues.js`: the other grounds: each one's surface, lines, fences and surroundings, baked once a match on the sprites' art grid; where the spectators stand and what they wear; the animals.
 - `render.js`: stadium, crowd behaviour, officials, particles, the pixel-font HUD and banners. 640×400, 2 screen pixels per world unit.
 - `game.js`: input, synthesised sound and jingles, menus, the demo match, the main loop.
 
@@ -95,6 +96,22 @@ Pick it in the menu, or leave it on Random (rainy-season odds: sunny 30%, overca
 | Storm (*temporal*) | Wind-driven downpour, lightning and thunder, mud in the goalmouths and the centre circle, skid marks everywhere, kits caked by full time | Everything, harder: big puddles, mud kills the bounce, strong gusting wind on anything in the air |
 
 The weather lives in the sim (`WEATHER` in `sim.js`: wetness, wind, how fast the pitch soaks, puddles, mud); the look is `LIGHT` in `render.js`. Don't yank the stick round at full sprint in a storm.
+
+## Grounds
+
+This is third-division football, so the municipal stadium is only one of the places you'll play. Pick a ground in the menu or leave it on Random. Each one changes how the ball runs:
+
+| Ground | What it is | How it plays |
+|---|---|---|
+| Estadio municipal | The stadium: terraces, ad boards, the full crowd | As it always was |
+| Plaza | The dirt plaza in front of the church, a kerb round it and the street beyond. A few kids, the old men on the church benches, a stray dog, hens. Torn nets, no corner flags | Bare earth: the ball runs on and bobbles off line, dust flies off every boot, and a dust devil spins across now and then. In the rain it's a mud bath |
+| Barrio | A neighbourhood ground gone to seed: chain-link fence with the local sponsors' banners, a little concrete stand for the families, everybody's car parked on the street | Long grass holds the ball up; bald patches |
+| Playa | A beach town: the sea beyond one end, palms, people on the sand with their coolers, a thatched soda. Green fishing nets in the goals | Thin grass over sand: the ball dies quickly and bounces low |
+| Cafetal | A hillside in the coffee: wooden boards, a grass bank under the poró trees, pickups on the dirt road, cloud drifting over | The pitch slopes, so a rolling ball drifts downhill; lumpy |
+| Liceo | The school field: a painted wall, concrete bleachers full of kids in uniform, the basketball court and the flag | Dry, hard ground with big bare patches |
+| Potrero | A cow pasture: barbed wire, Brahman cows grazing over the fence, people stood in the back of their pickups. Wooden goals | Tussocks: the ball bobbles all over the place |
+
+The crowd is as loud as it is big. A goal at the smaller grounds gets car horns from the street, the dog barks when the ball goes out near it, the cows moo, and you hear the surf at the beach. How each ground plays is `VENUES` in `sim.js` (rolling friction, bounce, bobble, slope, how soon it turns to mud). How each one looks, and who's watching, is in `venues.js`.
 
 ## Goalkeepers
 A keeper has two stats: **keeping** (reactions, spring, hands) and **consistency** (how often he has a bad moment, and how much his form varies from match to match). Every shot is a race: he reacts, dives as fast as he can, and has to get a hand to it. Pace, a full stretch and the top corner make a save harder. Drilled into the corner from close range, it's usually a goal; straight at him, it's usually saved. A good keeper holds it or pushes it away from danger (round the post, over the bar, out wide); a poorer one palms it back into the box. Every keeper now and then reacts late, dives the wrong way, fumbles a catch, or lets a soft one squirm under him: the less consistent he is, the more often. Team sheets show both stats (GK, CON).

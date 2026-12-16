@@ -1180,6 +1180,13 @@ function fanGrid(look, state, f) {
     if (state === 'scarf') { for (let x = 0; x <= 15; x++) put(x, hy - 2, ((x + 8 + f) >> 1) & 1 ? 'A' : 'a'); }
     else { for (let x = 5; x <= 10; x++) put(x, T, x & 1 ? 'A' : 'a'); for (let y = T + 1; y <= T + 3; y++) put(9, y, y & 1 ? 'A' : 'a'); }
   }
+  // a kid: the same big head on a shorter body (two rows out of the shirt, one out of the legs), feet on the same spot
+  if (look.kid) {
+    const drop = new Set([T + 3, T + 4, seated ? 19 : 18]);
+    const keep = G.filter((r, y) => !drop.has(y));
+    while (keep.length < FH) keep.unshift(Array(FW).fill('.'));
+    for (let y = 0; y < FH; y++) G[y] = keep[y];
+  }
   // outline everything that isn't outlined yet
   const out = [];
   for (let y = 0; y < FH; y++) for (let x = 0; x < FW; x++) {

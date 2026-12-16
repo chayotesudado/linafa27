@@ -51,6 +51,27 @@ function pickWeather(kind) {
   return 'sunny';
 }
 
+// ---------- venues ----------
+// Third-division football is played wherever there's a pitch. The renderer draws each one; here is what the
+// ground does to the ball:
+//   fric    rolling friction against a mown pitch (dirt and plastic run on, long grass and sand hold it up)
+//   bounce  added to how high it comes off the ground
+//   bobble  how bumpy: a loose ball rolling at pace now and then hops and kicks off line
+//   slope   a pitch on a hillside: a rolling ball drifts this way (world units/s², across the pitch)
+//   mud     the rain's churned mud patches are multiplied by this (bare earth turns to mud first)
+//   crowdZ  how high a ball sits once it's gone among the spectators (held up in a stand, or lying on the ground)
+const VENUES = {
+  estadio:  { fric: 1,    bounce: 0,     bobble: 0,    slope: 0, mud: 1,   crowdZ: 15 },
+  plaza:    { fric: 0.85, bounce: 0.07,  bobble: 0.7,  slope: 0, mud: 2.2, crowdZ: 0 },
+  barrio:   { fric: 1.35, bounce: -0.05, bobble: 0.35, slope: 0, mud: 1.2, crowdZ: 0 },
+  playa:    { fric: 1.75, bounce: -0.14, bobble: 0.25, slope: 0, mud: 0.5, crowdZ: 0 },
+  cafetal:  { fric: 1.12, bounce: 0,     bobble: 0.45, slope: 7, mud: 1.4, crowdZ: 0 },
+  liceo:    { fric: 0.9,  bounce: 0.06,  bobble: 0.3,  slope: 0, mud: 1.3, crowdZ: 0 },
+  potrero:  { fric: 1.25, bounce: -0.03, bobble: 1.1,  slope: 0, mud: 1.8, crowdZ: 0 },
+};
+const VENUE_KINDS = Object.keys(VENUES);
+function pickVenue(kind) { return VENUES[kind] ? kind : VENUE_KINDS[Math.floor(Math.random() * VENUE_KINDS.length)]; }
+
 // Formation slots as [fx, fy]: fx 0..1 across (left→right as the team attacks),
 // fy 0..1 from own goal line toward the opponent's.
 const FORMATIONS = {
@@ -471,13 +492,15 @@ function updateWeather(dt) {
   }
   if (c.bolts && t > w.boltT) { w.boltT = t + rand(8, 26); emit('lightning', { near: Math.random() }); }
 }
-function newWeather(kind) {
-  const cfg = WEATHER[kind], a = Math.random() * Math.PI * 2, wet = cfg.wet;
+function newWeather(kind, venue) {
+  const v = venue || VENUES.estadio, base = WEATHER[kind];
+  const cfg = v.mud === 1 ? base : Object.assign({}, base, { mud: Math.round(base.mud * v.mud + (base.wet >= 0.4 ? v.mud - 1 : 0)) });
+  const a = Math.random() * Math.PI * 2, wet = cfg.wet;
   const w = { kind, cfg, wet, rain: cfg.rain, soak: cfg.soak[0], patches: makePatches(cfg), patchT: 0,
     dirX: Math.cos(a), dirY: Math.sin(a), wx: 0, wy: 0, gust: 1, ph: Math.random() * 6, boltT: rand(3, 9),
     // what the wet does to the game, worked out once
-    fric: GROUND_FRICTION * (1 - 0.22 * wet),          // wet grass: the ball skids on
-    rebound: 0.45 - 0.12 * wet, skid: 0.88 + 0.07 * wet, // lower bounce, keeps its pace off the turf
+    fric: GROUND_FRICTION * (1 - 0.22 * wet) * v.fric, // wet grass: the ball skids on (and the venue's ground)
+    rebound: Math.max(0.2, 0.45 - 0.12 * wet + v.bounce), skid: 0.88 + 0.07 * wet, // lower bounce, keeps its pace off the turf
     grip: wet >= 0.3 ? 40 - 25 * wet : 0,               // how quickly a player can change velocity (0: at once)
     slip: wet >= 0.3 ? 0.4 * wet * wet : 0,             // chance a second of hard turning at speed has him over
     slideFric: 2.2 - 0.9 * wet,                          // slides skate on
@@ -507,7 +530,9 @@ function newMatch(homeDef, awayDef, opts) {
     halfLen: (opts.halfMinutes || 3) * 60, stateT: 0, events: [], humans: [], clock: 0,
     firstKick: A, goals: [], lastGoal: null,
     foul: null, adv: null, offside: null, pen: null, pendingCards: [], cardShow: null, offPitch: [] };
-  G.weather = newWeather(pickWeather(opts.weather)); soakPatches();
+  const vk = pickVenue(opts.venue), v = VENUES[vk];
+  G.venue = Object.assign({ kind: vk }, v, { slope: v.slope * (Math.random() < 0.5 ? -1 : 1) });   // (downhill to the left or the right)
+  G.weather = newWeather(pickWeather(opts.weather), v); soakPatches();
   if (opts.p1 !== false) addHuman(A, 'p1');
   if (opts.p2) addHuman(B, 'p2');
   G.diff = DIFFICULTY[opts.difficulty] || DIFFICULTY.normal;
@@ -1984,6 +2009,15 @@ function updateBall(dt) {
       } else b.vz = 0;
     }
   }
+  const vn = G.venue;
+  if (b.z <= 0.5 && G.state === 'play' && sp > 5) {
+    if (vn.slope) b.vx += vn.slope * dt;   // a hillside pitch: it runs away downhill
+    // a bumpy pitch: now and then a rolling ball hits a lump, hops and kicks off line
+    if (vn.bobble && sp > 60 && Math.random() < vn.bobble * dt * sp / 160) {
+      [b.vx, b.vy] = rot(b.vx, b.vy, rand(-0.18, 0.18) * vn.bobble);
+      b.vz = rand(12, 34) * Math.min(1, sp / 200); b.z = 0.6; emit('bobble', { x: b.x, y: b.y });
+    }
+  }
   let fr = b.z > 0.5 ? AIR_FRICTION : wx.fric;
   if (b.z <= 0.5 && wx.patches.length) {   // rolling into standing water or mud, it dies
     surfaceAt(b.x, b.y); fr += SURF_W * 7 + SURF_M * 2.2;
@@ -2066,7 +2100,7 @@ function ballOut(type, team, x, y) {
 const BOARD_H = 10;
 function outOfBounds(b, px, py) {
   const hit = (pos, prev, line, dir) => (dir < 0 ? pos < line && prev >= line : pos > line && prev <= line);
-  if (b.inCrowd) { b.vx *= 0.8; b.vy *= 0.8; b.vz = 0; b.z = 15; return; }
+  if (b.inCrowd) { b.vx *= 0.8; b.vy *= 0.8; b.vz = 0; b.z = G.venue.crowdZ; return; }
   // the boards: low balls bounce back off them
   if (b.z < BOARD_H) {
     for (const [line, axis, dir] of [[-27, 'y', -1], [L + 37, 'y', 1], [-23, 'x', -1], [W + 23, 'x', 1]]) {
@@ -2082,7 +2116,7 @@ function outOfBounds(b, px, py) {
   const inStand = b.y < -46 || b.y > L + 46 || b.x < -31 || b.x > W + 31;
   const atBack = b.y < -102 || b.y > L + 102 || b.x < -102 || b.x > W + 102;   // the back of the stand stops anything
   if (atBack) { b.x = clamp(b.x, -102, W + 102); b.y = clamp(b.y, -102, L + 102); }
-  if (inStand && ((b.z < 16 && b.vz < 0) || atBack)) { b.inCrowd = true; b.z = 15; emit('crowdball'); }
+  if (inStand && ((b.z < 16 && b.vz < 0) || atBack)) { b.inCrowd = true; b.z = G.venue.crowdZ; emit('crowdball'); }
 }
 
 function scoreGoal(team, top) {
@@ -2428,7 +2462,7 @@ function step(inputs) {
 root.Sim = {
   PS, PACE, W, L, GOAL_W, GOAL_H, GOAL_D, BOX_W, BOX_D, SIX_W, SIX_D, CIRCLE_R, SPOT_D, DT, CHARGE_TIME, HALFTIME_LEN, FULLTIME_LEN, GOAL_LEN,
   newMatch, step, minute, teamRating, teamSheet, STAT_KEYS, TUNE, STYLES, styleLabel, get G() { return G; },
-  WEATHER, WEATHER_KINDS, pickWeather,
+  WEATHER, WEATHER_KINDS, pickWeather, VENUES, VENUE_KINDS, pickVenue,
   surface(x, y) { surfaceAt(x, y); return [SURF_W, SURF_M]; },   // water and mud underfoot, for the renderer
   rules: { callStop, sendOff },   // test hooks (headless benchmark / screenshots)
   test: { humanShot, cpuShoot, kick, offsideSnapshot, inOffsidePos, secondLast },

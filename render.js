@@ -173,6 +173,10 @@ const LIGHT = {
 };
 
 let curLight = LIGHT.sunny;   // this match's (set in initFx)
+// the venue: the stadium below, or one of the third division's other grounds (venues.js)
+let VA = null;
+const venueArt = () => VA || (VA = window.VenueArt({ W, L, PM, rgb, rng, hash3, drawText, textWidth, ctx2d, CIRCLE_R, BOX_W, BOX_D, SIX_W, SIX_D, SPOT_D }));
+let curVenue = { name: 'ESTADIO MUNICIPAL', crowd: 1, dust: 0 }, venueKind = 'estadio';
 
 // ---------- stadium bake ----------
 function makePitch(light) {
@@ -307,12 +311,18 @@ function netGeom(top) {
 const NET_SCEN = [];
 for (const pos of [0.25, 0.5, 0.75]) for (const high of [0, 1]) for (const hard of [0, 1]) NET_SCEN.push({ pos, high, hard });
 const netScenario = (u, high, hard) => (u < 0.4 ? 0 : u > 0.6 ? 2 : 1) * 4 + (high ? 2 : 0) + (hard ? 1 : 0);
-function makeNetSheet(top) {
+function makeNetSheet(top, style) {
+  style = style || {};
   const G = netGeom(top), { w, h } = G, P = NET_PAD, cw = w + 2 * P, ch = h + 2 * P;
+  // a poor ground's net has holes in it (the same holes in every frame of the bulge, in the net's own coordinates)
+  const hr = rng(top ? 77 : 78), holes = [];
+  for (let k = 0; k < (style.holes || 0); k++) holes.push([hr() * w, hr() * h, 3 + hr() * 6, 2 + hr() * 4]);
+  const holed = (X, Y) => holes.some(([hx, hy, rx, ry]) => ((X - hx) / rx) ** 2 + ((Y - hy) / ry) ** 2 < 1);
   const sheet = document.createElement('canvas'); sheet.width = cw * (NET_FRAMES + 1); sheet.height = ch * NET_SCEN.length;
   const sg = ctx2d(sheet);
   const rgba = (r, g, b, a) => ((Math.round(a * 255) << 24) | (b << 16) | (g << 8) | r) >>> 0;
-  const MESH = rgba(236, 240, 236, 0.78), MESH_SH = rgba(176, 184, 190, 0.85);   // strand over grass / in the goal's shadow
+  const mc = style.mesh || [236, 240, 236, 0.78], ms = style.shade || [mc[0] * 0.75, mc[1] * 0.77, mc[2] * 0.8, Math.min(1, mc[3] + 0.07)];
+  const MESH = rgba(mc[0], mc[1], mc[2], mc[3]), MESH_SH = rgba(ms[0] | 0, ms[1] | 0, ms[2] | 0, ms[3]);   // strand over grass / in the goal's shadow
   const ROPE = rgba(104, 110, 120, 1), SHADE = rgba(4, 16, 14, top ? 0.3 : 0.24);
   const cell = (sc, A) => {
     const img = sg.createImageData(cw, ch), px = new Uint32Array(img.data.buffer);
@@ -346,7 +356,7 @@ function makeNetSheet(top) {
       let prev = null;
       for (let y = 0; y < h; y++) {
         const x = fam > 0 ? c - y : c + y;
-        if (x < 0 || x >= w) { prev = null; continue; }
+        if (x < 0 || x >= w || (holes.length && holed(x, y))) { prev = null; continue; }
         const q = disp(x, y);
         if (prev) line(prev, q, MESH); else plot(q[0], q[1], MESH);
         prev = q;
@@ -363,7 +373,7 @@ function makeNetSheet(top) {
   });
   return { sheet, cw, ch, h };
 }
-const nets = { top: null, bottom: null };
+const nets = { top: null, bottom: null, kind: null };
 
 function drawGoal(g, ox, oy, top, t) {
   const K = SP.SCALE;
@@ -382,12 +392,15 @@ function drawGoal(g, ox, oy, top, t) {
   const col = f >= 0 && f < NET_FRAMES ? f + 1 : 0;
   g.drawImage(net.sheet, col * net.cw, (na ? na.scen : 0) * net.ch, net.cw, net.ch, x0 - NET_PAD * K, ny - NET_PAD * K, net.cw * K, net.ch * K);
   // posts and bar in art pixels: dark outline, white face, grey shaded side
-  for (const x of [x0, x1]) { R(OUTLINE, x - K, gy - H, 4 * K, H + K); R('#ffffff', x, gy - H, K, H); R('#aeb3c0', x + K, gy - H, K, H); }
+  const [face, side] = curVenue.posts || ['#ffffff', '#aeb3c0'];
+  for (const x of [x0, x1]) { R(OUTLINE, x - K, gy - H, 4 * K, H + K); R(face, x, gy - H, K, H); R(side, x + K, gy - H, K, H); }
   R(OUTLINE, x0 - K, gy - H - 3 * K, x1 - x0 + 4 * K, 4 * K);
-  R('#ffffff', x0, gy - H - 2 * K, x1 - x0 + 2 * K, K); R('#aeb3c0', x0, gy - H - K, x1 - x0 + 2 * K, K);
+  R(face, x0, gy - H - 2 * K, x1 - x0 + 2 * K, K); R(side, x0, gy - H - K, x1 - x0 + 2 * K, K);
 }
 
 function drawFlags(g, ox, oy, t, G) {
+  const fc = curVenue.flags === undefined ? ['#ff3a2a', '#ffd400'] : curVenue.flags;
+  if (!fc) return;   // (the plaza and the pasture have no corner flags)
   const K = 2, P = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
   // the cloth streams downwind and flaps faster in a gale (with no wind it flies right, as it always did)
   const w = wxOf(G), side = w.wx < 0 ? -1 : 1, rate = 7 + Math.abs(w.wx) * 0.5;
@@ -401,7 +414,7 @@ function drawFlags(g, ox, oy, t, G) {
     const rows = [[6, 6, 5, 5], [5, 6, 6, 5], [4, 5, 6, 6]][f];
     const cx0 = wd => (side > 0 ? X + K : X - K - wd);   // the left edge of a run of cloth wd pixels wide (mirrored about the pole)
     for (let i = -1; i <= 4; i++) { const wd = (rows[Math.max(0, Math.min(3, i))] + 1) * K; P('#16141c', cx0(wd), top + i * K, wd, K); }   // outline
-    rows.forEach((wr, i) => { const c = i < 2 ? '#ff3a2a' : '#ffd400', wd = wr * K; P(c, cx0(wd), top + i * K, wd, K); P(shade(c, 0.3), cx0(wd), top + i * K, wd, 1); });
+    rows.forEach((wr, i) => { const c = i < 2 ? fc[0] : fc[1], wd = wr * K; P(c, cx0(wd), top + i * K, wd, K); P(shade(c, 0.3), cx0(wd), top + i * K, wd, 1); });
   }
 }
 
@@ -554,7 +567,7 @@ function drawPlayer(g, p, X, Y, G, clock) {
   // off screen: nothing to draw, and no sprite gets built for him
   if (X < -SP.AX * K || X > CW + SP.AX * K || Y < -(SP.SPR - SP.AY) * K || Y > CH + SP.AY * K + 8) return null;
   // only a few new sprites a frame: past that, show the last one he had for a frame or two
-  const shadowed = curLight.sun && (p.y < SHADE_Y || p.x < SHADE_X);   // feet in the stands' shadow (only when the sun's out)
+  const shadowed = curLight.sun && venueKind === 'estadio' && (p.y < SHADE_Y || p.x < SHADE_X);   // feet in the stands' shadow (only when the sun's out)
   const sec = facingSec(fx, fy);
   let e = SP.playerSprite(p, pose, f, sec, extra, shadowed, spriteBudget > 0 || !p._lastSprite || !SP.live(p._lastSprite));
   if (e && e.made) { e.made = false; spriteBudget--; }
@@ -658,12 +671,15 @@ function drawTiles(ctx, ts, X, Y) {
 
 function initFx(G) {
   Object.assign(fx, { looks: new Map(), G, last: G.clock, ex: 0.1, exHold: 0, goalTeam: -1, goalUntil: 0, parts: [], netAnim: null, banner: null, label: null, shake: 0,
-    drops: [], decals: [], patchImg: new Map(), bolt: null });
+    drops: [], decals: [], patchImg: new Map(), bolt: null, critters: [], devil: null, devilT: 8 + Math.random() * 20 });
   const w = wxOf(G);
   curLight = LIGHT[w.kind] || LIGHT.sunny;
+  venueKind = (G.venue && G.venue.kind) || 'estadio';
+  curVenue = venueArt().DEFS[venueKind] || venueArt().DEFS.estadio;
   fx.rain = makeRain(w);
-  // the weather's name (as they'd say it in San José) comes up as the teams line up
-  fx.label = { text: WX_NAMES[w.kind] || '', t0: G.clock + 0.5, dur: 2.6 };
+  // the ground's name, then the weather's (as they'd say it in San José), come up as the teams line up
+  fx.label = { text: curVenue.name, t0: G.clock + 0.4, dur: 2.2 };
+  fx.nextLabel = { text: WX_NAMES[w.kind] || '', dur: 2.4 };
   const mk = (name, kit, x, y, skin, hair) => ({ name, role: 'REF', kitOverride: kit, num: 0, idx: 0, skin, hair,
     x, y, vx: 0, vy: 0, fx: 0, fy: 1, anim: 0, state: 'ok', stateT: 0, jump: 0, kickAnim: 0, forcePose: null, linesman: name !== 'Ref' });
   // the ref wears black, or the first change kit that stands out from both teams' shirts (stripes included)
@@ -672,7 +688,13 @@ function initFx(G) {
   const refKit = REF_KITS.find(k => cols.every(c => far(k.shirt, c))) || REF_KITS[0];
   fx.officials = [mk('Ref', refKit, W / 2 + 40, L / 2 + 20, '#e0ac85', '#3a3a3a'),
     mk('Line A', LINESMAN_KIT, -5, L / 4, '#f1c9a5', '#7a4a22'), mk('Line B', LINESMAN_KIT, W + 5, L * 0.75, '#c68a5e', '#111111')];
-  if (fx.pitchKind !== w.kind) { fx.pitch = tiles(makePitch(curLight)); fx.shade = tiles(makeShade(curLight)); fx.pitchKind = w.kind; }
+  const bakeKey = venueKind + '|' + w.kind + '|' + (G.venue && G.venue.slope < 0 ? 'l' : 'r');
+  if (fx.pitchKind !== bakeKey) {
+    if (venueKind === 'estadio') { fx.pitch = tiles(makePitch(curLight)); fx.shade = tiles(makeShade(curLight)); fx.vseats = null; fx.vcrit = []; }
+    else { const v = venueArt().bake(venueKind, curLight, w.wet || 0, G.venue); fx.pitch = tiles(v.canvas); fx.shade = []; fx.vseats = v.seats; fx.vcrit = v.critters; }
+    fx.pitchKind = bakeKey;
+  }
+  fx.critters = venueArt().makeCritters(fx.vcrit || [], G);
 }
 
 function moveOfficial(o, tx, ty, dt, sp, faceX) {
@@ -717,10 +739,13 @@ function updateFx(G, dt) {
   fx.shake = Math.max(0, fx.shake - dt * 10);
   for (const t of G.teams) for (const p of t.players) if (p.state === 'slide' && Math.random() < 0.6) turf(p.x, p.y, 1, p.fx, p.fy);
   updateWeatherFx(G, dt);
+  if (fx.critters.length) venueArt().updateCritters(fx.critters, G, dt, sounds);
+  updateDust(G, dt);
   const parts = fx.parts;
   for (let i = parts.length - 1; i >= 0; i--) {
     const q = parts[i];
     q.life -= dt;
+    if (q.puff) { q.r += dt * 3; q.vx += ((wxOf(G).wx || 0) * 0.6 - q.vx) * dt; q.vz *= 1 - dt * 2; q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt; if (q.life <= 0) parts.splice(i, 1); continue; }
     q.vz -= (q.conf ? 30 : 260) * dt;
     if (q.conf) { q.vx = Math.sin(G.clock * 6 + q.ph) * 14; q.vz = Math.max(q.vz, -18); }
     q.x += q.vx * dt; q.y += q.vy * dt; q.z += q.vz * dt;
@@ -729,11 +754,57 @@ function updateFx(G, dt) {
   }
 }
 
+// ---------- dust ----------
+// A dry, bare ground kicks up dust: from running feet, slides, a bouncing or bobbling ball, and now and then a
+// dust devil spins across the plaza. It drifts with the wind and fades. (Wet ground makes mud instead.)
+const sounds = [];   // little sounds the picture makes (a dog barking...): game.js plays and clears them
+const dusty = () => curVenue.dust > 0 && wxOf(fx.G).wet < 0.3;
+function puff(x, y, n, size, up) {
+  for (let i = 0; i < n; i++) fx.parts.push({ puff: true, x: x + (Math.random() - 0.5) * 4, y: y + (Math.random() - 0.5) * 2, z: Math.random() * 2,
+    vx: (Math.random() - 0.5) * 10, vy: (Math.random() - 0.5) * 6, vz: (up || 4) * (0.5 + Math.random()), life: 0.7 + Math.random() * 0.7, life0: 1.4, r: size * (0.7 + Math.random() * 0.6) });
+}
+function updateDust(G, dt) {
+  if (!dusty()) return;
+  const k = curVenue.dust, w = wxOf(G);
+  for (const t of G.teams) for (const p of t.players) {
+    const spd = Math.hypot(p.vx, p.vy);
+    if (p.state === 'slide' || p.state === 'dive') { if (Math.random() < dt * 20 * k) puff(p.x, p.y, 1, 3.5, 6); }
+    else if (spd > 50 && p.state === 'ok' && Math.random() < dt * spd / 100 * k) puff(p.x - p.vx * 0.03, p.y - p.vy * 0.03, 1, 2.2, 3);
+  }
+  const b = G.ball, bs = Math.hypot(b.vx, b.vy);
+  if (b.z < 0.6 && !b.owner && bs > 140 && Math.random() < dt * 6 * k) puff(b.x, b.y, 1, 1.8, 2);
+  // the dust devil (the plaza on a dry day): a little spinning column that crosses the pitch and dies away
+  if (venueKind === 'plaza') {
+    fx.devilT -= dt;
+    if (!fx.devil && fx.devilT <= 0) { const y = cam.y + (Math.random() - 0.5) * 120; fx.devil = { x: cam.x - 190, y, vx: 30 + Math.random() * 20, vy: (Math.random() - 0.5) * 12, t: 0 }; fx.devilT = 25 + Math.random() * 30; }
+    const d = fx.devil;
+    if (d) {
+      d.t += dt; d.x += (d.vx + (w.wx || 0)) * dt; d.y += d.vy * dt;
+      const a = d.t * 9;
+      if (Math.random() < dt * 30) fx.parts.push({ puff: true, x: d.x + Math.cos(a) * 5, y: d.y + Math.sin(a) * 2, z: Math.random() * 6, vx: -Math.sin(a) * 18, vy: Math.cos(a) * 6, vz: 14 + Math.random() * 10, life: 1, life0: 1.4, r: 2 + Math.random() * 2.5 });
+      if (d.t > 9) fx.devil = null;
+    }
+  }
+}
+// dithered dust blobs, a few sizes; drawn faded by age
+const puffCache = {};
+function puffSprite(r) {
+  r = Math.max(1, Math.round(r)); if (puffCache[r]) return puffCache[r];
+  const n = r * 2 * RS + 2, c = document.createElement('canvas'); c.width = c.height = n;
+  const g = ctx2d(c), m = n / 2;
+  for (let y = 0; y < n; y += 2) for (let x = 0; x < n; x += 2) {
+    const d = Math.hypot(x + 1 - m, y + 1 - m) / (r * RS);
+    if (d > 1 || (d > 0.6 && ((x + y) >> 1) & 1)) continue;
+    g.fillStyle = d < 0.5 ? 'rgb(214,192,152)' : 'rgb(196,170,128)'; g.fillRect(x, y, 2, 2);
+  }
+  return (puffCache[r] = c);
+}
+
 const TURF = ['#2f7a2b', '#5aa84a', '#6b4f2a', '#3b8c36', '#7fbf5a'];
 function turf(x, y, n, dx, dy) {
   for (let i = 0; i < n; i++) fx.parts.push({ x: x + (Math.random() - 0.5) * 3, y: y + (Math.random() - 0.5) * 2, z: 0.5,
     vx: (dx || 0) * 25 + (Math.random() - 0.5) * 40, vy: (dy || 0) * 25 + (Math.random() - 0.5) * 30, vz: 25 + Math.random() * 45,
-    life: 0.8 + Math.random() * 0.5, col: TURF[(Math.random() * TURF.length) | 0], size: Math.random() < 0.3 ? 2 : 1 });
+    life: 0.8 + Math.random() * 0.5, col: (curVenue.turf || TURF)[(Math.random() * (curVenue.turf || TURF).length) | 0], size: Math.random() < 0.3 ? 2 : 1 });
 }
 function confetti(team, end) {
   const cols = [team.kit.shirt, team.kit.stripes || team.kit.shorts, '#ffffff', '#ffe14a'];
@@ -1014,6 +1085,34 @@ function drawSky(ctx, G, t) {
   if (fl > 0) { ctx.fillStyle = `rgba(236,242,255,${(fl * 0.6).toFixed(3)})`; fullRect(ctx); }
 }
 
+// mountain cloud drifting over the coffee: a few big dithered banks, thicker on a grey day
+let fogBanks = null;
+function drawFog(ctx, G, ox, oy, t) {
+  if (!fogBanks) {
+    fogBanks = [];
+    for (let k = 0; k < 3; k++) {
+      const w = 150 + k * 40, h = 46 + k * 10, c = document.createElement('canvas'); c.width = w * RS; c.height = h * RS;
+      const g = ctx2d(c), R_ = rng(300 + k);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const u = (x - w / 2) / (w / 2), v = (y - h / 2) / (h / 2), d = u * u + v * v + (R_() - 0.5) * 0.25;
+        if (d < 0.35 || (d < 1 && ((x + y) & 1) === 0 && R_() < 1 - d)) { g.fillStyle = d < 0.35 ? 'rgba(232,236,240,0.55)' : 'rgba(232,236,240,0.4)'; g.fillRect(x * RS, y * RS, RS, RS); }
+      }
+      fogBanks.push(c);
+    }
+  }
+  const w = wxOf(G), thick = { sunny: 0.35, overcast: 0.7, drizzle: 0.8, rain: 0.75, storm: 0.6 }[w.kind] || 0.5;
+  const span = W + 400;
+  ctx.globalAlpha = thick;
+  for (let k = 0; k < 6; k++) {
+    const c = fogBanks[k % 3], sp = 4 + k * 1.7 + Math.abs(w.wx || 0) * 0.3;
+    const x = ((k * 173 + t * sp) % span + span) % span - 200, y = (k * 211) % (L + 160) - 80;
+    const X = Math.round(x * RS) + ox, Y = Math.round(y * RS) + oy;
+    if (X > CW + EDGE || Y > CH + EDGE || X + c.width < -EDGE || Y + c.height < -EDGE) continue;
+    ctx.drawImage(c, X, Y);
+  }
+  ctx.globalAlpha = 1;
+}
+
 // fans' umbrellas: a domed canopy in two colours (or, in a storm, now and then blown inside out)
 const brollyCache = new Map();
 function brolly(c1, c2, inv) {
@@ -1070,10 +1169,10 @@ const SIDE0 = 35, SIDE_STEP = 11, END0 = 50, END_STEP = 10, ALONG = 11, SIDE_ALO
 const jit = h => ((h & 7) - 3.5) * 0.14;
 
 // every spot on the terraces, back rows first so nearer rows overlap them
-let seatList = null;   // [wx, wy, h, away] for every seat, worked out once
-function seats(cb) {
-  if (!seatList) { seatList = []; seatsCalc((wx, wy, h, away) => seatList.push([wx, wy, h, away])); }
-  for (const s of seatList) cb(s[0], s[1], s[2], s[3]);
+let seatList = null;   // { x, y, h, away } for every seat in the stadium, worked out once
+function stadiumSeats() {
+  if (!seatList) { seatList = []; seatsCalc((x, y, h, away) => seatList.push({ x, y, h, away })); }
+  return seatList;
 }
 function seatsCalc(cb) {
   for (let k = Math.floor((PM - END0 - 2) / END_STEP); k >= 0; k--) {
@@ -1099,7 +1198,8 @@ function seatsCalc(cb) {
   }
 }
 
-function fanLook(h, G, away) {
+function fanLook(seat, G) {
+  const h = seat.h, away = !!seat.away;
   let l = fx.looks.get(h); if (l) return l;
   const pick = h % 100, side = pick < 34 ? 0 : pick < 56 ? 1 : 2;
   const kit = side < 2 ? G.teams[side].kit : null;
@@ -1120,7 +1220,8 @@ function fanLook(h, G, away) {
     const cols = kit && u(4) < 0.4 ? [kit.shirt, alt] : BROLLY_COLS[(h >>> 6) % BROLLY_COLS.length];
     l.brolly = brolly(cols[0], cols[1], wxOf(G).kind === 'storm' && u(5) < 0.25);
   }
-  l.key = [shirt, stripes, l.pants, l.skin, l.hair, l.hairStyle, hat, scarf && scarf.join(), away].join('|');
+  if (venueKind !== 'estadio') { venueArt().dress(l, seat, h); if (seat.kid) l.brolly = null; }
+  l.key = [l.shirt, l.stripes, l.pants, l.skin, l.hair, l.hairStyle, l.hat, l.scarf && l.scarf.join(), away, l.kid ? 'k' : ''].join('|');
   fx.looks.set(h, l);
   return l;
 }
@@ -1131,10 +1232,11 @@ function drawCrowd(g, G, ox, oy, t) {
   // once, so for its first couple of seconds the budget goes up to get the whole stand on its feet quickly.
   let budget = fx.goalTeam >= 0 && G.clock < fx.goalUntil - 3 ? 40 : 12;
   const bIn = G.ball.inCrowd ? G.ball : null;
-  seats((wx, wy, h, away) => {
-    if (wx < x0 || wx > x1 || wy < y0 || wy > y1) return;
-    const look = fanLook(h, G, away);
-    if (look.empty) return;
+  for (const seat of fx.vseats || stadiumSeats()) {
+    const wx = seat.x, wy = seat.y, h = seat.h;
+    if (wx < x0 || wx > x1 || wy < y0 || wy > y1) continue;
+    const look = fanLook(seat, G);
+    if (look.empty) continue;
     const thr = ((h >>> 16) & 255) / 255;
     if (bIn && Math.abs(wx - bIn.x) < 22 && Math.abs(wy - bIn.y) < 16) {   // the ball's landed among them
       const st = (h & 3) === 0 ? 'wave' : 'cheer', f2 = Math.sin(t * 9 + (h & 63)) > 0 ? 1 : 0;
@@ -1143,7 +1245,7 @@ function drawCrowd(g, G, ox, oy, t) {
       if (!e) e = SP.fanSlot(look, 'stand', 0, false);
       if (e) { const K = SP.SCALE, X = Math.round(wx * RS) + ox, Y = Math.round(wy * RS) + oy - (f2 ? K : 0);
         g.drawImage(e.img, e.sx, e.sy, SP.FW, SP.FH, X - SP.FX * K, Y - SP.FY * K, SP.FW * K, SP.FH * K); }
-      return;
+      continue;
     }
     let state = (h >>> 26) % 3 === 0 ? 'lean' : 'sit', f = Math.sin(t * 9 + (h & 63)) > 0 ? 1 : 0;
     if (fx.goalTeam >= 0) {   // everyone goes up for a goal, bar the fans in the other team's colours
@@ -1157,12 +1259,13 @@ function drawCrowd(g, G, ox, oy, t) {
       else if (e > thr) state = 'stand';
       else if ((h >>> 5) % 41 === 0) { state = 'wave'; f = Math.sin(t * 5 + h) > 0 ? 1 : 0; }   // the odd fan waving anyway
     }
+    if (seat.stand && (state === 'sit' || state === 'lean')) state = 'stand';   // nowhere to sit: on their feet
     if (state === 'clap') f = Math.sin(t * 15 + (h & 63)) > 0 ? 1 : 0;
     if (state === 'sit' || state === 'stand' || state === 'sad' || state === 'lean') f = 0;
     let e = SP.fanSlot(look, state, f, budget > 0);
     if (e && e.made) { budget--; e.made = false; }
     if (!e) e = SP.fanSlot(look, state, 1 - f, false) || SP.fanSlot(look, 'stand', 0, false) || SP.fanSlot(look, 'sit', 0, false);
-    if (!e) return;
+    if (!e) continue;
     const K = SP.SCALE, hop = (state === 'cheer' || state === 'wave' || state === 'scarf') && f ? K : 0;
     const X = Math.round(wx * RS) + ox, Y = Math.round(wy * RS) + oy - hop;
     g.drawImage(e.img, e.sx, e.sy, SP.FW, SP.FH, X - SP.FX * K, Y - SP.FY * K, SP.FW * K, SP.FH * K);
@@ -1171,7 +1274,7 @@ function drawCrowd(g, G, ox, oy, t) {
       g.drawImage(u, X - 8 * K, Y - (seated ? 25 : 27) * K, u.width * K, u.height * K);
     }
     if (state !== 'sit' && Math.random() < 0.0006 + fx.ex * 0.002) { g.fillStyle = '#ffffff'; g.fillRect(X - 3, Y - 34, 6, 6); }   // camera flash
-  });
+  }
 }
 
 // ---------- events from the game ----------
@@ -1212,6 +1315,7 @@ function event(e, G) {
       break;
     }
     case 'board': if (e.data > 60) fx.shake = Math.max(fx.shake, 1); break;
+    case 'bounce': case 'bobble': if (dusty()) puff(b.x, b.y, e.type === 'bobble' ? 2 : 3, 2.2, 5); break;
     case 'shot': fx.ex = Math.min(1, fx.ex + 0.35); fx.exHold = 1.2; fx.shooter = b.lastTouch; fx.shotT = G.clock; break;
     case 'save': case 'post':
       if (e.type === 'save') despair(G, 1.2);
@@ -1309,7 +1413,7 @@ function drawHud(g, G, humanColors, t) {
   if (fx.label && !fx.replay) {   // (no fresh GOAL! or card captions over a replay)
     const lt = t - fx.label.t0;
     const ld = fx.label.dur || 1.6;
-    if (lt > ld) fx.label = null;
+    if (lt > ld) { fx.label = fx.nextLabel ? Object.assign({ t0: t }, fx.nextLabel) : null; fx.nextLabel = null; }
     else {
       const tw = textWidth(fx.label.text, sc), lx = Math.round((CW - tw) / 2) - 8;
       const ly = Math.round((fx.label.y || 10) - Math.max(0, 1 - lt / 0.15) * 70 - Math.max(0, (lt - ld + 0.2) / 0.2) * 40);
@@ -1373,7 +1477,8 @@ function draw(ctx, G, humanColors, opts) {
   spriteBudget = 6;
   ctx.imageSmoothingEnabled = false; hud.imageSmoothingEnabled = false;
   if (hud !== ctx) hud.clearRect(0, 0, CW, CH);
-  if (!nets.top) { nets.top = makeNetSheet(true); nets.bottom = makeNetSheet(false); makeBalls(); }
+  if (!ballSprites.length) makeBalls();
+  if (nets.kind !== venueKind) { nets.top = makeNetSheet(true, curVenue.nets); nets.bottom = makeNetSheet(false, curVenue.nets); nets.kind = venueKind; }
   if (!G) { ctx.fillStyle = '#0d130d'; fullRect(ctx); subpx.x = subpx.y = 0; return; }
   if (fx.G !== G) initFx(G);
   const dt = clamp(G.clock - fx.last, 0, 0.1); fx.last = G.clock;
@@ -1415,7 +1520,9 @@ function draw(ctx, G, humanColors, opts) {
   mark('fx');
   drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS);
   drawDecals(ctx, ox, oy); drawPatches(ctx, G, ox, oy); mark('pitch');   // (skid marks go under the water)
-  drawCrowd(ctx, G, ox, oy, t); mark('crowd');
+  drawCrowd(ctx, G, ox, oy, t);
+  if (fx.critters.length) venueArt().drawCritters(ctx, fx.critters, ox, oy, RS, SP.SCALE, CW + EDGE, CH + EDGE);
+  mark('crowd');
   drawGoal(ctx, ox, oy, true, t);
   drawTiles(ctx, fx.shade, ox - PM * RS, oy - PM * RS); mark('pitch');
   const SX = x => Math.round(x * RS) + ox, SY = y => Math.round(y * RS) + oy;
@@ -1447,7 +1554,7 @@ function draw(ctx, G, humanColors, opts) {
     const fr = d.ring ? RING_F : SPLASH_F, f = Math.floor((fx.last - d.t0) * SPLASH_FPS); if (f < 0 || f >= fr.length) continue;
     const c = fr[f]; ctx.drawImage(c, SX(d.x) - (c.width >> 1), SY(d.y) - (c.height >> 1));
   }
-  for (const q of fx.parts) if (!q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), q.size, q.size); }
+  for (const q of fx.parts) if (!q.conf && !q.puff) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), q.size, q.size); }
 
   const ents = people.map(p => ({ y: p.y, p }));
   ents.push({ y: by + 0.1, ball: true });
@@ -1468,8 +1575,14 @@ function draw(ctx, G, humanColors, opts) {
       else if (e.p === fx.officials[0] && fx.refCard) drawRefCard(ctx, c, SX(e.p.x), SY(e.p.y));
     }
   }
+  for (const q of fx.parts) if (q.puff) {   // dust, over the feet that kicked it up
+    const a = Math.max(0, q.life / q.life0) * 0.55; if (a <= 0.02) continue;
+    const s = puffSprite(q.r); ctx.globalAlpha = a; ctx.drawImage(s, SX(q.x) - (s.width >> 1), SY(q.y) - Math.round(q.z * RS) - (s.height >> 1));
+  }
+  ctx.globalAlpha = 1;
   mark('players');
   drawFlags(ctx, ox, oy, t, G);
+  if (curVenue.fog) drawFog(ctx, G, ox, oy, t);
   for (const q of fx.parts) if (q.conf) { ctx.fillStyle = q.col; ctx.fillRect(SX(q.x), SY(q.y) - Math.round(q.z * RS), Math.sin(t * 9 + q.ph) > 0 ? 2 : 1, 2); }
   drawSky(ctx, G, t);
   if (fx.offStill) drawOffsideLines(ctx, SX, SY, t);
@@ -1625,6 +1738,7 @@ function drawLogo(c, t) {
     col: i => GOLD.map((col, r) => ((r + i * 2 + 20 - (cyc % 30)) === 0 ? '#ffffff' : col)), wave: { t: t || 0, speed: 3, amp: 2 } });
 }
 
-window.Render = { RS, CW, CH, WM, subpx, prof, draw, resetCam, event, drawLogo, drawText, textWidth,
+const venueDef = kind => venueArt().DEFS[kind] || venueArt().DEFS.estadio;
+window.Render = { RS, CW, CH, WM, subpx, prof, sounds, venueDef, draw, resetCam, event, drawLogo, drawText, textWidth,
   replayStart, replayEnd, replayFrame, offsideStill, officials: () => fx.officials };
 })();
