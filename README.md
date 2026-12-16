@@ -2,6 +2,8 @@
 
 Top-down arcade football in the browser. No build step and no dependencies.
 
+![A passing move finished at the near post, then GOAL! and the crowd going up](media/goal.gif)
+
 **Play online:** https://chayotesudado.github.io/linafa27/
 
 To play locally, open `index.html` in a browser (`xdg-open index.html`).
