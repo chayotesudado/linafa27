@@ -110,7 +110,6 @@ function drawText(g, s, x, y, o) {
   });
 }
 const GOLD = ['#fffbd0', '#fff07a', '#ffd83a', '#ffb81a', '#ff901a', '#f0641a', '#c8401a'];
-const CYCLE = ['#ff4a4a', '#ff9a2a', '#ffe14a', '#6ae25a', '#4ad0ff', '#7a7aff', '#d06aff'];
 const SILVER = ['#ffffff', '#f0f4ff', '#dde4f6', '#c7d0ea', '#b0bcdc', '#9aa8cc', '#8090b8'];
 
 function panel(g, x, y, w, h, tone) {
@@ -692,6 +691,7 @@ function initFx(G) {
     drops: [], decals: [], patchImg: new Map(), bolt: null, critters: [], devil: null, devilT: 8 + Math.random() * 20 });
   const w = wxOf(G);
   curLight = LIGHT[w.kind] || LIGHT.sunny;
+  prepTitles();
   venueKind = (G.venue && G.venue.kind) || 'estadio';
   curVenue = venueArt().DEFS[venueKind] || venueArt().DEFS.estadio;
   fx.rain = makeRain(w);
@@ -1400,6 +1400,227 @@ function swatch(g, x, y, kit) {
   g.fillStyle = kit.shorts; g.fillRect(x, y + 9, 6, 5);
 }
 
+// ---------- retro titles ----------
+// The big captions (GOOOL!, penalty, half time, full time) and the menu logo, after the World Cup graphics of
+// the golden era, Argentina 78 to Italia 90: each word echoed by parallel contour lines, like the inline
+// lettering of Mexico 68 and 86, in the colours of Costa Rica's flag read from its middle out (red, white,
+// blue), so the flag's stripes run concentric round the word; a band of speed lines for it to sit on, like
+// the parallel lines of 78; and for the ball, an oxcart wheel from Sarchí, painted with its star. Costa Rica's
+// first World Cup was Italia 90. The letters are the 5x7 font blown up with Scale2x/Scale3x, which rounds the
+// diagonals off like a sign painter's.
+const TC = { red: '#d8231c', white: '#f2f2ea', blue: '#1c3a9a', blue2: '#4a6ad8', yellow: '#ffd400', orange: '#ff8a1a', out: '#14101c' };
+function glyphMask(ch) {
+  const gl = FONT[ch] || FONT['?']; let c0 = 5, c1 = -1;
+  for (const r of gl) for (let c = 0; c < 5; c++) if (r[c] === '1') { c0 = Math.min(c0, c); c1 = Math.max(c1, c); }
+  if (c1 < 0) return { w: 3, h: 7, m: new Uint8Array(21) };   // a space
+  const w = c1 - c0 + 1, m = new Uint8Array(w * 7);
+  for (let y = 0; y < 7; y++) for (let x = 0; x < w; x++) m[y * w + x] = gl[y][c0 + x] === '1' ? 1 : 0;
+  return { w, h: 7, m };
+}
+function scaleNx(s, n) {   // Scale2x (n = 2) or Scale3x (n = 3) on a 1-bit mask
+  const { w, h, m } = s, Wn = w * n, o = new Uint8Array(Wn * h * n), at = (x, y) => (x < 0 || y < 0 || x >= w || y >= h ? 0 : m[y * w + x]);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const A = at(x - 1, y - 1), B = at(x, y - 1), C = at(x + 1, y - 1), D = at(x - 1, y), E = at(x, y), F = at(x + 1, y), G = at(x - 1, y + 1), H = at(x, y + 1), I = at(x + 1, y + 1);
+    let e;
+    if (B === H || D === F) e = Array(n * n).fill(E);
+    else if (n === 2) e = [D === B ? D : E, B === F ? F : E, D === H ? D : E, H === F ? F : E];
+    else e = [D === B ? D : E, (D === B && E !== C) || (B === F && E !== A) ? B : E, B === F ? F : E,
+      (D === B && E !== G) || (D === H && E !== A) ? D : E, E, (B === F && E !== I) || (H === F && E !== C) ? F : E,
+      D === H ? D : E, (D === H && E !== I) || (H === F && E !== G) ? H : E, H === F ? F : E];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) o[(y * n + j) * Wn + x * n + i] = e[j * n + i];
+  }
+  return { w: Wn, h: h * n, m: o };
+}
+const bigGlyph = (ch, k) => (k === 4 ? scaleNx(scaleNx(glyphMask(ch), 2), 2) : k === 3 ? scaleNx(glyphMask(ch), 3) : scaleNx(glyphMask(ch), 2));
+// parts (glyph masks, or { disc: R } for a wheel) side by side, centred on one line, with room for the rings
+function wordMask(parts, gap, pad) {
+  const ms = parts.map(p => {
+    if (!p.disc) return p;
+    const R = p.disc, d = 2 * R + 1, m = new Uint8Array(d * d);
+    for (let y = 0; y < d; y++) for (let x = 0; x < d; x++) m[y * d + x] = Math.hypot(x - R, y - R) <= R + 0.4 ? 1 : 0;
+    return { w: d, h: d, m, disc: R };
+  });
+  const lh = Math.max(...ms.map(p => p.h)), w = ms.reduce((a, p) => a + p.w, 0) + gap * (ms.length - 1) + pad * 2, h = lh + pad * 2;
+  const m = new Uint8Array(w * h), slots = [];
+  let x = pad;
+  for (const p of ms) {
+    const y = pad + ((lh - p.h) >> 1);
+    for (let j = 0; j < p.h; j++) for (let i = 0; i < p.w; i++) if (p.m[j * p.w + i]) m[(y + j) * w + x + i] = 1;
+    slots.push({ x, y, w: p.w, h: p.h, disc: p.disc });
+    x += p.w + gap;
+  }
+  return { w, h, m, slots, top: pad, lh };
+}
+// the word filled and ringed: rings [[out to distance, colour], ...] from the letter outwards, then a drop shadow
+const RINGS_FLAG = [[1.5, TC.white], [3.5, TC.blue], [4.6, TC.white], [5.9, TC.out]];
+const RINGS_ALT = [[1.5, TC.blue2], [3.5, TC.white], [4.6, TC.blue], [5.9, TC.out]];
+const CORE_RED = ['#ff7a5a', '#f8483a', '#e8301f', '#d8231c', '#c01a1a', '#a01418'];
+function ringSprite(M, rings, core, flat) {
+  const { w, h, m } = M, SH = 2, c = document.createElement('canvas'); c.width = w + SH; c.height = h + SH;
+  const g = ctx2d(c), id = g.createImageData(c.width, c.height), px = new Uint32Array(id.data.buffer);
+  const u32 = css => { const [r, gg, b] = rgb(css); return ((255 << 24) | (b << 16) | (gg << 8) | r) >>> 0; };
+  const RC = rings.map(([d, col]) => [d * d, u32(flat || col)]), CC = core.map(col => u32(flat || col)), Rmax = Math.ceil(rings[rings.length - 1][0]);
+  const lit = new Uint8Array(c.width * c.height);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    let col = 0;
+    if (m[y * w + x]) col = CC[clamp(Math.floor((y - M.top) / M.lh * CC.length), 0, CC.length - 1)];
+    else {
+      let best = 1e9;
+      for (let j = -Rmax; j <= Rmax; j++) { const yy = y + j; if (yy < 0 || yy >= h) continue; for (let i = -Rmax; i <= Rmax; i++) { const xx = x + i; if (xx >= 0 && xx < w && m[yy * w + xx]) { const d = i * i + j * j; if (d < best) best = d; } } }
+      for (const [d2, rc] of RC) if (best <= d2) { col = rc; break; }
+    }
+    if (col) { px[y * c.width + x] = col; lit[y * c.width + x] = 1; }
+  }
+  if (!flat) for (let y = SH; y < c.height; y++) for (let x = SH; x < c.width; x++) if (!lit[y * c.width + x] && lit[(y - SH) * c.width + x - SH]) px[y * c.width + x] = 0x73000000;
+  g.putImageData(id, 0, 0);
+  return c;
+}
+// a Sarchí oxcart wheel of radius R art pixels, its painted star turned to frame f of 16 (a quarter turn, after
+// which the pattern repeats); hub: a plain white hub, to put a label on
+const wheelCache = new Map();
+function wheelSprite(R, f, hub) {
+  const key = R + '|' + f + '|' + (hub ? 1 : 0); let c = wheelCache.get(key); if (c) return c;
+  const d = 2 * R + 3; c = document.createElement('canvas'); c.width = c.height = d;
+  const g = ctx2d(c), id = g.createImageData(d, d), px = new Uint32Array(id.data.buffer);
+  const u32 = css => { const [r, gg, b] = rgb(css); return ((255 << 24) | (b << 16) | (gg << 8) | r) >>> 0; };
+  const P = { out: u32(TC.out), red: u32(TC.red), white: u32(TC.white), blue: u32(TC.blue), yel: u32(TC.yellow), ora: u32(TC.orange), dred: u32('#8a1414') };
+  const ch = (v, s, k) => Math.min(255, Math.round(((v >> s) & 255) * k));
+  const shade = (v, k) => ((255 << 24) | (ch(v, 16, k) << 16) | (ch(v, 8, k) << 8) | ch(v, 0, k)) >>> 0;
+  const ang = (f / 16) * (Math.PI / 2), n = 8, rimIn = R - 3.2, Rh = R * (hub ? 0.54 : 0.36);
+  for (let y = 0; y < d; y++) for (let x = 0; x < d; x++) {
+    const dx = x + 0.5 - (R + 1.5), dy = y + 0.5 - (R + 1.5), r = Math.hypot(dx, dy);
+    if (r > R + 0.5) continue;
+    let th = Math.atan2(dy, dx) - ang; th = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    const u = th * n / (2 * Math.PI), k = Math.floor(u + 0.5) % n, tri = Math.abs(((u + 0.5) % 1) - 0.5) * 2;
+    let col;
+    if (r > R - 0.7) col = P.out;
+    else if (r > rimIn) col = Math.abs(((th * 16 / (2 * Math.PI)) % 1) - 0.5) < 0.16 && r > R - 2.6 && r < R - 1.2 ? P.white : P.red;   // the rim, studded
+    else if (r > rimIn - 1) col = P.out;
+    else if (r > Rh) {   // the star on the blue, a dot between its points
+      const sR = Rh + (rimIn - 1 - Rh) * (1 - tri);
+      if (r < sR - 0.9) col = k & 1 ? P.yel : P.ora;
+      else if (r < sR) col = P.out;
+      else col = tri > 0.8 && Math.abs(r - (Rh + (rimIn - Rh) * 0.72)) < 0.75 ? P.white : P.blue;
+    } else if (r > Rh - 1) col = P.out;
+    else if (hub) col = P.white;
+    else col = r < Rh * 0.32 ? P.out : r < Rh * 0.62 ? P.dred : (Math.abs(((th * 4 / (2 * Math.PI)) % 1) - 0.5) < 0.22 ? P.ora : P.white);   // the hub: a little flower round the axle
+    if (dx + dy > R * 0.95 && col !== P.out) col = shade(col, 0.8);   // round, in the light from the top left
+    else if (dx + dy < -R * 1.05 && col !== P.out) col = shade(col, 1.12);
+    px[y * d + x] = col;
+  }
+  g.putImageData(id, 0, 0);
+  if (wheelCache.size > 200) wheelCache.clear();
+  wheelCache.set(key, c); return c;
+}
+// the speed lines: a band of the flag's stripes drawn in thin lines, the top half running in from the left and
+// the bottom half from the right, each line a moment after the last; out again at the end (S: screen px per art px)
+const BAND = [[4, TC.red], [1, null], [1, TC.white], [1, null], [2, TC.blue], [2, null], [1, TC.blue2]];
+function speedBand(g, cy, bt, dur, S) {
+  let off = 0;
+  BAND.forEach(([th, col], i) => {
+    if (col) for (const side of [-1, 1]) {
+      const y = side < 0 ? cy - (off + th) * S : cy + off * S;
+      const inP = clamp((bt - 0.025 * i) / 0.22, 0, 1), outP = clamp((bt - (dur - 0.4) - 0.025 * i) / 0.25, 0, 1);
+      const a = (1 - Math.pow(1 - inP, 3)) * (CW + 40), b = outP * outP * (CW + 40);
+      if (a <= b) continue;
+      const x0 = side < 0 ? b - 20 : CW + 20 - a, x1 = side < 0 ? a - 20 : CW + 20 - b;
+      g.fillStyle = col; g.fillRect(Math.round(x0), Math.round(y), Math.round(x1 - x0), th * S);
+      if (inP < 1) { g.fillStyle = '#ffffff'; g.fillRect(Math.round(side < 0 ? x1 - 8 * S : x0), Math.round(y), 8 * S, th * S); }   // the line's bright head
+    }
+    off += th;
+  });
+}
+// the scorer and the minute (or the score) on a tag under the band
+function bannerTag(g, text, cx, y, p) {
+  const ss = 2, tw = textWidth(text, ss), w = tw + 20, x = Math.round(cx - w / 2 + Math.pow(1 - p, 3) * CW);
+  g.fillStyle = TC.out; g.fillRect(x - 2, y - 2, w + 4, 28);
+  g.fillStyle = '#0c1234'; g.fillRect(x, y, w, 24);
+  g.fillStyle = TC.red; g.fillRect(x, y, w, 2); g.fillStyle = TC.white; g.fillRect(x, y + 2, w, 2);
+  g.fillStyle = TC.white; g.fillRect(x, y + 20, w, 2); g.fillStyle = TC.blue2; g.fillRect(x, y + 22, w, 2);
+  drawText(g, text, x + 10, y + 6, { sc: ss, col: '#ffffff', out: TC.out });
+}
+const bounceOut = p => (p < 1 / 2.75 ? 7.5625 * p * p : p < 2 / 2.75 ? 7.5625 * (p -= 1.5 / 2.75) * p + 0.75 : p < 2.5 / 2.75 ? 7.5625 * (p -= 2.25 / 2.75) * p + 0.9375 : 7.5625 * (p -= 2.625 / 2.75) * p + 0.984375);
+// GOOOL!, as a Costa Rican commentator has it: the letters drop in one by one and bounce, the O's are oxcart
+// wheels rolling, then the word locks together (a flash, the rings flicker) and sits on the band
+let goalArt = null;
+function makeGoalArt() {
+  const R = 14, parts = [bigGlyph('G', 4), { disc: R }, { disc: R }, { disc: R }, bigGlyph('L', 4), bigGlyph('!', 4)];
+  const word = wordMask(parts, 3, 7);
+  const singles = word.slots.map(s => {
+    const one = { w: word.w, h: word.h, m: new Uint8Array(word.w * word.h), top: word.top, lh: word.lh };
+    for (let j = 0; j < s.h; j++) for (let i = 0; i < s.w; i++) one.m[(s.y + j) * word.w + s.x + i] = word.m[(s.y + j) * word.w + s.x + i];
+    // (cropped round the part, rings and all)
+    const x0 = s.x - 7, y0 = 0, cw = s.w + 14, crop = { w: cw, h: word.h, m: new Uint8Array(cw * word.h), top: word.top, lh: word.lh };
+    for (let y = 0; y < word.h; y++) for (let x = 0; x < cw; x++) crop.m[y * cw + x] = one.m[y * word.w + x0 + x];
+    return { spr: ringSprite(crop, RINGS_FLAG, CORE_RED), x: x0, y: y0 };
+  });
+  return { word, singles, R, main: ringSprite(word, RINGS_FLAG, CORE_RED), alt: ringSprite(word, RINGS_ALT, CORE_RED), flash: ringSprite(word, RINGS_FLAG, CORE_RED, '#ffffff') };
+}
+function drawGoalBanner(g, bn, bt) {
+  const A = goalArt || (goalArt = makeGoalArt()), S = 2, n = A.singles.length;
+  const ww = A.main.width * S, wh = A.main.height * S, x0 = Math.round((CW - ww) / 2), cy = Math.round(CH * 0.36);
+  const exit = clamp((bt - (bn.dur - 0.3)) / 0.3, 0, 1), y0 = Math.round(cy - wh / 2 - exit * exit * (cy + wh));
+  speedBand(g, cy, bt, bn.dur, S);
+  const t0 = i => 0.1 + i * 0.075, landT = t0(n - 1) + 0.32;
+  const spin = i => Math.floor((bt * (bt < landT ? 9 : 3) + i * 0.3) * 16) % 16;
+  const wheels = (ox, oy) => A.word.slots.forEach((s, i) => {
+    if (!s.disc || bt < t0(i)) return;
+    g.drawImage(wheelSprite(A.R, spin(i)), ox + (s.x - 1) * S, oy + (s.y - 1) * S, (2 * A.R + 3) * S, (2 * A.R + 3) * S);
+  });
+  if (bt < landT) {   // dropping in, one by one
+    A.singles.forEach((s, i) => {
+      const p = (bt - t0(i)) / 0.32; if (p <= 0) return;
+      const dy = Math.round(-(1 - bounceOut(Math.min(1, p))) * 110);
+      g.drawImage(s.spr, x0 + s.x * S, y0 + dy, s.spr.width * S, s.spr.height * S);
+      const sl = A.word.slots[i];
+      if (sl.disc) g.drawImage(wheelSprite(A.R, spin(i)), x0 + (sl.x - 1) * S, y0 + dy + (sl.y - 1) * S, (2 * A.R + 3) * S, (2 * A.R + 3) * S);
+    });
+  } else {
+    const lt = bt - landT, spr = lt < 0.07 ? A.flash : lt < 0.7 && Math.floor(lt / 0.12) & 1 ? A.alt : A.main;
+    g.drawImage(spr, x0, y0, ww, wh);
+    if (spr !== A.flash) wheels(x0, y0);
+  }
+  if (bn.sub && bt > 0.45) bannerTag(g, bn.sub, CW / 2, y0 + wh + 6, clamp((bt - 0.45) / 0.25, 0, 1));
+}
+// the other captions (PENALTY!, HALF TIME, FULL TIME): the same rings, smaller, the whole word dropping in
+const titleArt = new Map();
+function titleSprite(text) {
+  let A = titleArt.get(text);
+  if (!A) { A = ringSprite(wordMask(clean(text).split('').map(ch => bigGlyph(ch, 3)), 3, 7), RINGS_FLAG, CORE_RED); titleArt.set(text, A); }
+  return A;
+}
+// (made before kick-off, so a goal never waits on them)
+function prepTitles() { if (!goalArt) goalArt = makeGoalArt(); for (const t of ['PENALTY!', 'HALF TIME', 'FULL TIME']) titleSprite(t); }
+function drawTitleBanner(g, bn, bt) {
+  const A = titleSprite(bn.text);
+  const S = 2, ww = A.width * S, wh = A.height * S, cy = Math.round(CH * 0.36);
+  const exit = clamp((bt - (bn.dur - 0.3)) / 0.3, 0, 1);
+  const dy = Math.round(-(1 - bounceOut(clamp(bt / 0.4, 0, 1))) * 90 - exit * exit * (cy + wh));
+  speedBand(g, cy, bt, bn.dur, S);
+  g.drawImage(A, Math.round((CW - ww) / 2), Math.round(cy - wh / 2) + dy, ww, wh);
+  if (bn.sub && bt > 0.35) bannerTag(g, bn.sub, CW / 2, Math.round(cy + wh / 2) + dy + 6, clamp((bt - 0.35) / 0.25, 0, 1));
+}
+
+// the menu logo: LINAFA 27 in the ringed letters, and an oxcart wheel rolling along after it for the ball
+// (about as tall as the old one, so the menu still fits)
+let logoArt = null;
+function makeLogoArt() {
+  const word = wordMask('LINAFA 27'.split('').map(ch => bigGlyph(ch, 3)), 3, 6);
+  const R = 16, w = word.w + 2 * R + 5, h = Math.max(word.h, 2 * R + 3) + 2;
+  return { word, R, w, h, main: ringSprite(word, RINGS_FLAG, CORE_RED), alt: ringSprite(word, RINGS_ALT, CORE_RED) };
+}
+function drawLogo(c, t) {
+  const A = logoArt || (logoArt = makeLogoArt());
+  if (c.width !== A.w || c.height !== A.h) { c.width = A.w; c.height = A.h; c.style.width = `min(80%, calc(var(--px) * ${A.w}))`; }   // (one logo pixel to one of the game's)
+  const g = ctx2d(c); g.imageSmoothingEnabled = false;
+  g.clearRect(0, 0, c.width, c.height);
+  t = t || 0;
+  const ph = t % 5;   // now and then the rings flicker, like an old cartridge's title screen
+  g.drawImage(ph > 4.4 && Math.floor(ph * 8) & 1 ? A.alt : A.main, 0, (A.h - A.main.height) >> 1);
+  const bob = Math.round(Math.abs(Math.sin(t * 2.2)) * -2);   // the ball bounces on the spot
+  g.drawImage(wheelSprite(A.R, Math.floor(t * 6) % 16), A.word.w - 2, ((A.h - (2 * A.R + 3)) >> 1) + 1 + bob);
+}
+
 function drawHud(g, G, humanColors, t) {
   const [A, B] = G.teams;
   const sc = 2, nameW = textWidth('WWW', sc), x = 10, y = 10;
@@ -1449,18 +1670,7 @@ function drawHud(g, G, humanColors, t) {
     if (bt > bn.dur || fade <= 0) fx.banner = null;
     else {
       g.save(); g.globalAlpha = Math.max(0, Math.min(1, fade));
-      const text = bn.kind === 'goal' ? 'GOAL!' : bn.text;
-      const target = bn.kind === 'goal' ? 9 : 5;
-      const s = Math.min(target, 1 + Math.floor(bt * 40));
-      const tw = textWidth(text, s), bx = Math.round((CW - tw) / 2), by = Math.round(CH * 0.36 - 3.5 * s);
-      const cyc = Math.floor(bt * 14);
-      const col = bn.kind === 'goal' ? (i => GOLD.map((_, r) => CYCLE[(r + i + cyc) % CYCLE.length])) : GOLD;
-      drawText(g, text, bx, by, { sc: s, col, out: '#14101c', shadow: 'rgba(0,0,0,0.5)', wave: { t: bt, speed: 9, amp: s === target ? s * 0.8 : 0 } });
-      if (bn.sub && bt > 0.25) {
-        const ss = 2, subW = textWidth(bn.sub, ss), sx = Math.round((CW - subW) / 2);
-        panel(g, sx - 8, by + 7 * s + 16, subW + 16, 22);
-        drawText(g, bn.sub, sx, by + 7 * s + 20, { sc: ss, col: '#ffffff', out: '#080c1e' });
-      }
+      if (bn.kind === 'goal') drawGoalBanner(g, bn, bt); else drawTitleBanner(g, bn, bt);
       g.restore();
     }
   }
@@ -1758,16 +1968,6 @@ function drawRadar(ctx, G, players, humanColors) {
   for (const t of G.teams) { ctx.fillStyle = t.kit.stripes || t.kit.shirt; for (const p of t.players) at(p.x, p.y, 2); }
   for (const h of G.humans) if (h.player) { ctx.fillStyle = humanColors[h.src]; at(h.player.x, h.player.y, 3); }
   ctx.fillStyle = '#ffffff'; at(G.ball.x, G.ball.y, 2);
-}
-
-// menu logo
-function drawLogo(c, t) {
-  const g = ctx2d(c); g.imageSmoothingEnabled = false;
-  g.clearRect(0, 0, c.width, c.height);
-  const text = 'LINAFA 27', sc = 6, tw = textWidth(text, sc);
-  const cyc = Math.floor((t || 0) * 10);
-  drawText(g, text, Math.round((c.width - tw) / 2), 10, { sc, out: '#14101c', shadow: '#7a1a1a',
-    col: i => GOLD.map((col, r) => ((r + i * 2 + 20 - (cyc % 30)) === 0 ? '#ffffff' : col)), wave: { t: t || 0, speed: 3, amp: 2 } });
 }
 
 const venueDef = kind => venueArt().DEFS[kind] || venueArt().DEFS.estadio;

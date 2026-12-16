@@ -14,7 +14,7 @@ canvas { display: block; image-rendering: pixelated; outline: none; }
   justify-content: center; text-align: center; font-size: clamp(11px, calc(var(--px) * 4.6), 20px);
   background: linear-gradient(rgba(6, 8, 24, .55), rgba(6, 8, 24, .78)); }
 .overlay.hidden { display: none; }
-#logo { width: min(80%, calc(var(--px) * 180)); height: auto; margin-bottom: .3em; }
+#logo { width: min(80%, calc(var(--px) * 196)); height: auto; margin-bottom: .3em; }
 .panel, .form, #pause > * { }
 .form, #pause h2 { background: linear-gradient(#22337a, #1a2862 50%, #16224f); padding: 1em 1.4em;
   border: 2px solid #080c1e; box-shadow: inset 2px 2px 0 #8fa2f0, inset -2px -2px 0 #0c1234, 4px 4px 0 rgba(0,0,0,.5); }
