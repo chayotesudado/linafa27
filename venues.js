@@ -150,19 +150,30 @@ function car(pt, x, y, v, col, kind, rnd) {
   });
 }
 
-// a house or shop seen from above: the roof, and its front wall (facing down the screen) under it
+// a house or shop seen from above: the roof, and its front wall (facing down the screen) under it. Sized
+// against the players and the cars: a wall about a storey high (20), a door a little taller than a man
 const WALLS = ['#e8d8a8', '#9ad0c8', '#f0a888', '#f2e6c8', '#b8d890', '#e8b860', '#c8c0e0', '#f4f0e4', '#8ab8e0'];
 function house(pt, x, y, w, d, wall, roof, front, r) {
-  front = front === undefined ? 9 : front;
+  front = front === undefined ? 20 : front;
   pt.shadowRect(x, y, w, d + front);
   pt.obj(() => {
-    // front wall: door and barred windows
+    // front wall: a darker skirting along the bottom, the eaves' shadow along the top, doors and barred windows
     if (front) {
-      pt.R(x - 1, y + d - 1, w + 2, front + 2, OUT); pt.R(x, y + d, w, front, wall);
-      pt.R(x, y + d + front - 2, w, 2, css(mul(C(wall), 0.82)));
-      for (let k = 4; k < w - 6; k += 12 + Math.floor(r() * 4)) {
-        if (r() < 0.35) { pt.R(x + k, y + d + 2, 4, front - 2, '#5a3a24'); pt.P(x + k + 3, y + d + 5, '#d8b83a'); }   // a door
-        else { pt.R(x + k, y + d + 2, 6, 4, '#2c3440'); for (let b = 0; b < 6; b += 2) pt.R(x + k + b, y + d + 2, 1, 4, '#d8d8d0'); }   // window with bars
+      const wy = y + d, sk = css(mul(C(wall), 0.8));
+      pt.R(x - 1, wy - 1, w + 2, front + 2, OUT); pt.R(x, wy, w, front, wall);
+      pt.R(x, wy + front - 5, w, 5, sk); pt.R(x, wy + front - 5, w, 1, css(mul(C(wall), 0.7)));
+      pt.R(x, wy, w, 2, 'rgba(10,12,30,0.3)');
+      for (let k = 5; k < w - 12; k += 18 + Math.floor(r() * 8)) {
+        if (r() < 0.35 && front >= 14) {   // a door, painted, with its handle
+          const dc = ['#5a3a24', '#2a5a8a', '#3a6a3a', '#8a2a22'][Math.floor(r() * 4)];
+          pt.R(x + k - 1, wy + 3, 10, front - 3, OUT); pt.R(x + k, wy + 4, 8, front - 4, dc); pt.R(x + k + 1, wy + 5, 6, 1, css(mul(C(dc), 1.3))); pt.P(x + k + 6, wy + 4 + (front >> 1), '#d8b83a');
+        } else {   // a window behind its iron bars
+          const wh = Math.min(8, front - 9);
+          if (wh < 3) continue;
+          pt.R(x + k - 1, wy + 4, 14, wh + 2, OUT); pt.R(x + k, wy + 5, 12, wh, '#2c3440'); pt.R(x + k, wy + 5, 12, 1, '#4a5a6a');
+          for (let b = 1; b < 12; b += 3) pt.R(x + k + b, wy + 5, 1, wh, '#d8d8d0');
+          pt.R(x + k - 1, wy + 5 + wh, 14, 1, '#d8d8d0');   // the sill
+        }
       }
     }
     // roof: corrugated zinc (with rust) or clay tiles, the ridge across the middle
@@ -171,10 +182,10 @@ function house(pt, x, y, w, d, wall, roof, front, r) {
       let c;
       if (roof === 'tile') c = (xx + (yy >> 1)) % 4 === 0 || yy % 3 === 0 ? '#8a3a22' : '#b04e2c';
       else if (roof === 'thatch') { const k = hash3(xx >> 1, yy, 31) & 3; c = ['#b89a58', '#a08048', '#c8ac68', '#8a6c3a'][k]; }
-      else if (roof === 'redzinc') c = xx % 3 === 0 ? '#8a2a22' : '#b4382a';
+      else if (roof === 'redzinc') c = xx % 4 === 0 ? '#8a2a22' : xx % 4 === 1 ? '#c4483a' : '#b4382a';
       else {
         const rust = vnoise(x + xx, y + yy, 6, 77 + (x | 0)) > 0.68;
-        c = xx % 3 === 0 ? (rust ? '#7a4a2a' : '#7c8488') : rust ? '#9a5a32' : '#a8b0b4';
+        c = xx % 4 === 0 ? (rust ? '#7a4a2a' : '#7c8488') : rust ? '#9a5a32' : xx % 4 === 1 ? '#b8c0c4' : '#a8b0b4';
       }
       if (yy === (d >> 1)) c = '#5c6064';
       pt.P(x + xx, y + yy, c);
@@ -408,7 +419,7 @@ function layout(kind, pt, v, light, seats, r) {
     fence(pt, 'curb', null, r);
     sidewalk(-33, 8); street(-62, 29, -48); sidewalk(W + 25, 8); street(W + 33, 29, W + 47);
     carRow(-50, -70, L + 60, 10, ['car', 'car', 'pickup', 'moto'], 0.35); carRow(W + 34, -60, L + 70, 10, ['car', 'pickup', 'car', 'moto'], 0.35);
-    for (let y = -100; y < L + 100; y += 40 + Math.floor(r() * 30)) { house(pt, -110, y, 46, 26, WALLS[Math.floor(r() * WALLS.length)], 'zinc', 0, r); house(pt, W + 64, y + 10, 46, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 0, r); }
+    for (let y = -120; y < L + 100; y += 82 + Math.floor(r() * 20)) { house(pt, -124, y, 60, 48, WALLS[Math.floor(r() * WALLS.length)], 'zinc', 20, r); house(pt, W + 64, y + 14, 60, 48, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 20, r); }
     // the church at the top end: its steps, the white front with a bell tower, the tiled roof
     pt.obj(() => { R(W / 2 - 80, -48, 160, 14, '#c8c4b8'); for (let x = W / 2 - 80; x < W / 2 + 80; x += 10) R(x, -48, 1, 14, '#b4b0a4'); R(W / 2 - 40, -48, 80, 3, '#d8d4c8'); R(W / 2 - 40, -45, 80, 2, '#a8a498'); });
     house(pt, W / 2 - 64, -100, 128, 26, '#f2ead4', 'tile', 26, r);
@@ -439,10 +450,10 @@ function layout(kind, pt, v, light, seats, r) {
     steps(pt, -31, L / 2 - 110, 220, 4, -1, '#b4b0a6');
     for (let row = 0; row < 4; row++) for (let k = 0; k < 13; k++) if (r() < 0.55) S(-34 - row * 7, L / 2 - 104 + k * 16 + r() * 6, { row });
     sidewalk(W + 26, 8); street(W + 34, 30, W + 49); carRow(W + 35, -70, L + 70, 6, ['car', 'car', 'pickup', 'moto', 'car'], 0.2);
-    for (let y = -100; y < L + 100; y += 44 + Math.floor(r() * 20)) house(pt, W + 66, y, 50, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.25 ? 'redzinc' : 'zinc', 0, r);
-    for (let x = -100; x < W + 100; x += 48 + Math.floor(r() * 20)) house(pt, x, -104, 44, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 12, r);
+    for (let y = -120; y < L + 100; y += 82 + Math.floor(r() * 20)) house(pt, W + 66, y, 60, 48, WALLS[Math.floor(r() * WALLS.length)], r() < 0.25 ? 'redzinc' : 'zinc', 20, r);
+    for (let x = -120; x < W + 100; x += 88 + Math.floor(r() * 16)) house(pt, x, -116, 80, 36, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 20, r);
     hstreet(L + 50, 22);
-    for (let x = -100; x < W + 100; x += 48 + Math.floor(r() * 20)) house(pt, x, L + 78, 44, 30, WALLS[Math.floor(r() * WALLS.length)], 'zinc', 0, r);
+    for (let x = -120; x < W + 100; x += 88 + Math.floor(r() * 16)) house(pt, x, L + 78, 80, 40, WALLS[Math.floor(r() * WALLS.length)], 'zinc', 20, r);
     tree(pt, -60, 120, 16, 'almendro', r); tree(pt, -64, L - 90, 14, 'mango', r);
     for (let k = 0; k < 6; k++) S(W + 28 + r() * 4, 60 + r() * (L - 120), { stand: true, kid: r() < 0.3 });
     for (let k = 0; k < 5; k++) S(W / 2 + (r() - 0.5) * 300, -42 - r() * 3, { stand: true, kid: r() < 0.6 });
@@ -453,28 +464,26 @@ function layout(kind, pt, v, light, seats, r) {
     // soda and cars parked on the sand on the right
     fence(pt, 'rope', null, r);
     pt.obj(() => {
-      for (let y = -PM; y < -62; y++) for (let x = -PM; x < W + PM; x++) {
-        const shore = -66 + Math.sin(x * 0.05) * 2 + Math.sin(x * 0.013) * 3;
-        if (y > shore + 2) continue;
-        let c = y > shore - 2 ? [234, 244, 246] : mixc([46, 132, 178], [26, 96, 150], clamp((shore - y) / 40, 0, 1));
-        if (y < shore - 2 && Math.sin(x * 0.09 + y * 0.6) > 0.93) c = [120, 190, 220];   // the swell
-        P(x, y, css(c));
+      for (let y = -PM; y < -46; y++) for (let x = -PM; x < W + PM; x++) {   // (the water's edge and the waves move: seaFrames)
+        const shore = shoreY(x);
+        if (y > shore - 4) continue;
+        P(x, y, css(mixc([46, 132, 178], [26, 96, 150], clamp((shore - y) / 40, 0, 1))));
       }
-      for (let y = -64; y < -56; y++) for (let x = -PM; x < W + PM; x++) if (pr(x, y, 82) < 0.5) P(x, y, 'rgba(120,96,60,0.25)');   // wet sand
+      for (let y = -48; y < -40; y++) for (let x = -PM; x < W + PM; x++) if (pr(x, y, 82) < 0.5) P(x, y, 'rgba(120,96,60,0.25)');   // wet sand
     });
     for (const [bx, bc] of [[60, '#2a6ab0'], [W - 120, '#e8e4dc'], [W / 2 + 70, '#c8322a']]) pt.obj(() => {   // pangas pulled up on the sand
-      R(bx - 1, -58, 30, 9, OUT); R(bx, -57, 28, 7, bc); R(bx + 3, -55, 22, 3, '#8a6a44'); R(bx + 26, -56, 2, 5, '#f2f2ea');
+      R(bx - 1, -42, 30, 9, OUT); R(bx, -41, 28, 7, bc); R(bx + 3, -39, 22, 3, '#8a6a44'); R(bx + 26, -40, 2, 5, '#f2f2ea');
     });
-    for (let y = -40; y < L + 80; y += 70) { palm(pt, -48 + (hash3(y, 2, 3) & 7), y + (hash3(y, 4, 5) & 15), 16); }
+    for (let y = 10; y < L + 80; y += 70) { palm(pt, -48 + (hash3(y, 2, 3) & 7), y + (hash3(y, 4, 5) & 15), 16); }
     for (let y = 0; y < L; y += 120) palm(pt, W + 76, y + 30, 15);
-    house(pt, W + 34, L / 2 - 40, 46, 40, '#e8d8a8', 'thatch', 8, r);
-    sign(pt, W + 36, L / 2 + 10, 42, 9, 'SODA', '#3a8a3a', '#ffffff');
+    house(pt, W + 32, L / 2 - 52, 74, 44, '#e8d8a8', 'thatch', 18, r);
+    sign(pt, W + 38, L / 2 - 6, 30, 9, 'SODA', '#3a8a3a', '#ffffff');
     for (let y = 40; y < L - 60; y += 80) if (r() < 0.7 && (y < L / 2 - 100 || y > L / 2 + 40)) car(pt, W + 36 + Math.floor(r() * 6), y + Math.floor(r() * 16), true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.4 ? 'pickup' : 'car', r);
     for (let k = 0; k < 6; k++) tree(pt, -10 + k * 125 + r() * 30, L + 64 + r() * 14, 9, 'uva', r);
     pt.obj(() => { for (let k = 0; k < 7; k++) { const x = -36 - Math.floor(r() * 16), y = 40 + Math.floor(r() * (L - 80)); R(x - 1, y - 1, 6, 5, OUT); R(x, y, 4, 3, r() < 0.5 ? '#2a5ad8' : '#e8e4dc'); R(x, y, 4, 1, '#f2f2ea'); } });   // coolers
     for (let k = 0; k < 16; k++) S(-33 - r() * 14, 30 + r() * (L - 60), { dress: 'beach', kid: r() < 0.25 });
     for (let k = 0; k < 5; k++) S(W + 28 + r() * 4, 100 + r() * (L - 200), { stand: true, dress: 'beach' });
-    return { critters: [['dog', -14, L * 0.45], ['dog', W / 2 + 120, -46]] };
+    return { critters: [['dog', -14, L * 0.45], ['dog', W / 2 + 120, -34]] };
   }
   if (kind === 'cafetal') {
     // up in the coffee: wooden boards round the pitch, a grass bank on the left where people sit under the
@@ -485,7 +494,7 @@ function layout(kind, pt, v, light, seats, r) {
     for (let y = 20; y < L; y += 90 + Math.floor(r() * 40)) car(pt, W + 33, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.7 ? 'pickup' : 'car', r);
     for (let y = -20; y < L + 40; y += 110) tree(pt, -56, y + Math.floor(r() * 30), 15, 'poro', r);
     for (let x = 30; x < W; x += 140) tree(pt, x + Math.floor(r() * 40), -66, 14, 'poro', r);
-    house(pt, W - 120, -112, 54, 26, '#f4f0e4', 'redzinc', 14, r);
+    house(pt, W - 130, -118, 84, 36, '#f4f0e4', 'redzinc', 20, r);
     for (let k = 0; k < 14; k++) S(-33 - r() * 20, 40 + r() * (L - 80), { kid: r() < 0.25, dress: 'campo' });
     for (let k = 0; k < 4; k++) S(W + 30 + r() * 3, 80 + r() * (L - 160), { stand: true, dress: 'campo' });
     return { critters: [['hen', -40, -40], ['hen', -36, -46], ['dog', W + 40, L * 0.3]] };
@@ -497,7 +506,7 @@ function layout(kind, pt, v, light, seats, r) {
     steps(pt, -32, 40, L - 80, 4, -1, '#bcb8ae');
     for (let row = 0; row < 4; row++) for (let k = 0; k < 40; k++) if (r() < 0.42) S(-35 - row * 7, 46 + k * ((L - 92) / 40) + r() * 4, { row, dress: r() < 0.88 ? 'school' : null });
     pt.obj(() => { R(W + 30, -PM, 22, AH, '#b8b4aa'); for (let y = -PM; y < L + PM; y += 16) R(W + 30, y, 22, 1, '#a4a096'); });   // the corridor
-    for (let y = -60; y < L + 60; y += 150) house(pt, W + 52, y, 60, 30, ['#f2e6c8', '#c8e0b8'][(y / 150 & 1)], 'zinc', 12, r);
+    for (let y = -70; y < L + 60; y += 140) house(pt, W + 52, y, 60, 90, ['#f2e6c8', '#c8e0b8'][(y / 140 & 1)], 'zinc', 22, r);
     pt.obj(() => {   // the basketball court
       R(40, -104, W - 80, 56, '#9a9890'); R(42, -102, W - 84, 52, '#a8a69e');
       for (const [x, y, w, h] of [[42, -102, W - 84, 1], [42, -51, W - 84, 1], [42, -102, 1, 52], [W - 43, -102, 1, 52], [W / 2, -102, 1, 52]]) R(x, y, w, h, '#f2f2ea');
@@ -520,8 +529,8 @@ function layout(kind, pt, v, light, seats, r) {
     pt.obj(() => { for (let y = -PM; y < L + PM; y++) for (let x = W + 30; x < W + 56; x++) P(x, y, css(dirt(x, y, 0))); });
     const beds = [];
     for (let y = 30; y < L; y += 110 + Math.floor(r() * 50)) { car(pt, W + 34, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], 'pickup', null); beds.push(y); }
-    house(pt, 40, -112, 70, 28, '#f4f0e4', 'redzinc', 16, r);
-    pt.obj(() => { for (let x = 130; x < 260; x += 2) { R(x, -70, 2, 1, '#7a5a3a'); R(x, -64, 2, 1, '#7a5a3a'); } for (let x = 130; x <= 260; x += 26) R(x, -72, 2, 10, '#5a3e22'); });   // the corral
+    house(pt, 30, -116, 100, 40, '#f4f0e4', 'redzinc', 22, r);
+    pt.obj(() => { for (let x = 150; x < 280; x += 2) { R(x, -70, 2, 1, '#7a5a3a'); R(x, -64, 2, 1, '#7a5a3a'); } for (let x = 150; x <= 280; x += 26) R(x, -72, 2, 10, '#5a3e22'); });   // the corral
     for (const y of beds) for (let k = 0; k < 2; k++) if (r() < 0.75) S(W + 39 + k * 7, y + 33 + k * 5, { stand: true, dress: 'campo' });
     for (let k = 0; k < 4; k++) S(W + 28 + r() * 2, 60 + r() * (L - 120), { stand: true, dress: 'campo', kid: r() < 0.3 });
     for (let k = 0; k < 3; k++) S(W / 2 + (r() - 0.5) * 300, -41, { stand: true, dress: 'campo', kid: r() < 0.5 });
@@ -552,6 +561,49 @@ function bake(kind, light, wet, v) {
   seats.sort((a, b) => a.y - b.y);
   seats.forEach((s, i) => { s.h = hash3(i, 7, hashStrSeed(kind)) >>> 0; });
   return { canvas: c, seats, critters: extra.critters || [] };
+}
+// The sea at the beach, animated over the baked ground: rows of wave crests rolling in, breaking white as
+// they near the shore, and the swash running up the sand in a foam line and drawing back, a little later
+// along the beach. A seamless loop of SEA_N frames on the art grid, blown up 2x like the ground.
+const shoreY = x => -50 + Math.sin(x * 0.05) * 2 + Math.sin(x * 0.013) * 3;
+const SEA_Y1 = -38, SEA_N = 12, SEA_T = 2.6, CREST = 12;
+function seaFrames() {
+  const w = AW, h = SEA_Y1 + PM, frames = [];
+  const u32 = c => ((255 << 24) | (c[2] << 16) | (c[1] << 8) | c[0]) >>> 0;
+  const FOAM = u32([240, 248, 250]), FOAM2 = u32([186, 226, 238]), CRESTC = u32([118, 186, 220]), CAP = u32([226, 242, 246]), GLINT = u32([160, 214, 236]);
+  const deep = [];
+  for (let d = 0; d < 64; d++) deep.push(u32(mixc([46, 132, 178], [26, 96, 150], clamp(d / 40, 0, 1))));
+  for (let f = 0; f < SEA_N; f++) {
+    const ph = f / SEA_N, art = document.createElement('canvas'); art.width = w; art.height = h;
+    const g = ctx2d(art), id = g.createImageData(w, h), px = new Uint32Array(id.data.buffer);
+    for (let ax = 0; ax < w; ax++) {
+      const x = ax - PM, sh = shoreY(x);
+      const edge = sh - 4 + 3.2 + 3.2 * Math.sin(2 * Math.PI * ph - x * 0.019);   // how far up the sand the water is now
+      for (let ay = 0; ay < h; ay++) {
+        const y = ay - PM, depth = edge - y;
+        if (depth < 0) break;
+        let c;
+        if (depth < 1.5) c = FOAM;
+        else if (depth < 3) c = (ax + ay) & 1 ? FOAM2 : FOAM;   // the foam's ragged back edge
+        else {
+          const dist = sh - 4 - y;   // out from the always-wet line
+          c = deep[clamp(Math.round(sh - y), 0, 63)];
+          if (dist > 2) {
+            const m = (dist + CREST * ph) % CREST, on = Math.sin(x * 0.07 + dist * 0.16) > (dist < 16 ? -0.6 : -0.1);
+            if (on && m < 1) c = dist < 16 ? CAP : CRESTC;   // a crest (white where it's breaking)
+            else if (on && m < 2 && dist < 16) c = CRESTC;
+          }
+          if (c === deep[clamp(Math.round(sh - y), 0, 63)] && (hash3(ax, ay, f >> 1) & 511) === 0) c = GLINT;   // the odd glint
+        }
+        px[ay * w + ax] = c;
+      }
+    }
+    g.putImageData(id, 0, 0);
+    const big = document.createElement('canvas'); big.width = w * 2; big.height = h * 2;
+    const bg = ctx2d(big); bg.imageSmoothingEnabled = false; bg.drawImage(art, 0, 0, w * 2, h * 2);
+    frames.push(big);
+  }
+  return { frames, x0: -PM, y0: -PM, y1: SEA_Y1, period: SEA_T };
 }
 function hashStrSeed(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
@@ -683,5 +735,5 @@ function dress(look, seat, h) {
   else if (seat.dress === 'campo') { if (u(1) < 0.45) look.hat = '#d8c890'; if (u(2) < 0.4) look.pants = '#3a4a7a'; }
 }
 
-return { DEFS, bake, makeCritters, updateCritters, drawCritters, dress, AW, AH };
+return { DEFS, bake, seaFrames, makeCritters, updateCritters, drawCritters, dress, AW, AH };
 };

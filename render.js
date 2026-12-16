@@ -710,6 +710,7 @@ function initFx(G) {
   if (fx.pitchKind !== bakeKey) {
     if (venueKind === 'estadio') { fx.pitch = tiles(makePitch(curLight)); fx.shade = tiles(makeShade(curLight)); fx.vseats = null; fx.vcrit = []; }
     else { const v = venueArt().bake(venueKind, curLight, w.wet || 0, G.venue); fx.pitch = tiles(v.canvas); fx.shade = []; fx.vseats = v.seats; fx.vcrit = v.critters; }
+    if (curVenue.sea && !fx.sea) fx.sea = venueArt().seaFrames();   // (the same for every match at the beach)
     fx.pitchKind = bakeKey;
   }
   fx.critters = venueArt().makeCritters(fx.vcrit || [], G);
@@ -1545,6 +1546,11 @@ function draw(ctx, G, humanColors, opts) {
   ctx.fillStyle = '#2a2c3a'; fullRect(ctx);
   mark('fx');
   drawTiles(ctx, fx.pitch, ox - PM * RS, oy - PM * RS);
+  if (curVenue.sea && fx.sea && oy + fx.sea.y1 * RS > -EDGE) {   // the waves, when the top of the screen is near the sea
+    const s = fx.sea, fr = s.frames[Math.floor((t / s.period) * s.frames.length) % s.frames.length];
+    const sx = clamp(-EDGE - ox - s.x0 * RS, 0, fr.width), sw = Math.min(fr.width - sx, CW + 2 * EDGE), sh = Math.min(fr.height, oy + s.y1 * RS + EDGE);
+    if (sw > 0 && sh > 0) ctx.drawImage(fr, sx, fr.height - sh, sw, sh, ox + s.x0 * RS + sx, oy + s.y1 * RS - sh, sw, sh);
+  }
   drawDecals(ctx, ox, oy); drawPatches(ctx, G, ox, oy); mark('pitch');   // (skid marks go under the water)
   drawCrowd(ctx, G, ox, oy, t);
   if (fx.critters.length) venueArt().drawCritters(ctx, fx.critters, ox, oy, RS, SP.SCALE, CW + EDGE, CH + EDGE);
