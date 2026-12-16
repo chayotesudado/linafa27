@@ -1970,7 +1970,108 @@ function drawRadar(ctx, G, players, humanColors) {
   ctx.fillStyle = '#ffffff'; at(G.ball.x, G.ball.y, 2);
 }
 
+// ---------- the menu's backdrop ----------
+// A night match somewhere up in the hills, drawn on the art grid behind the menu: a deep navy sky with stars,
+// the cone of Arenal on the horizon with a wisp of smoke, floodlights coming on over a little terrace, palms;
+// faint diagonal lines drifting across (the parallel lines of 78) and two oxcart wheels turning slowly in the
+// sky like watermarks. The panels over it are HTML (style.css), ringed like the titles.
+let menuArt = null;
+function makeMenuArt(w, h) {
+  const AW = Math.ceil(w / 2), AH = Math.ceil(h / 2), rnd = rng(27);
+  const layer = () => { const c = document.createElement('canvas'); c.width = AW; c.height = AH; const g = ctx2d(c); return [c, g]; };
+  const big = c => { const b = document.createElement('canvas'); b.width = AW * 2; b.height = AH * 2; const g = ctx2d(b); g.imageSmoothingEnabled = false; g.drawImage(c, 0, 0, AW * 2, AH * 2); return b; };
+  // the sky: bands of navy, darkest at the top, dithered where they meet
+  const [sky, sg] = layer();
+  const SKY = ['#05071a', '#070a20', '#090d28', '#0b1130', '#0e1539', '#111a43', '#151f4e', '#19255a'];
+  const band = AH / SKY.length;
+  for (let y = 0; y < AH; y++) {
+    const k = Math.min(SKY.length - 1, Math.floor(y / band)), next = Math.min(SKY.length - 1, k + 1), inB = y - k * band;
+    for (let x = 0; x < AW; x++) { sg.fillStyle = inB > band - 3 && ((x + y) & 1) ? SKY[next] : SKY[k]; sg.fillRect(x, y, 1, 1); }
+  }
+  const stars = [];
+  for (let i = 0; i < 70; i++) {
+    const x = Math.floor(rnd() * AW), y = Math.floor(rnd() * AH * 0.6), b = rnd();
+    sg.fillStyle = b > 0.85 ? '#ffffff' : b > 0.5 ? '#8fa2f0' : '#4a5a9a'; sg.fillRect(x, y, 1, 1);
+    if (b > 0.8) stars.push({ x, y, ph: rnd() * 6 });
+  }
+  // the horizon and everything in front of it
+  const [fg, fgc] = layer();
+  const P = (x, y, c) => { fgc.fillStyle = c; fgc.fillRect(x, y, 1, 1); };
+  const R_ = (x, y, w_, h_, c) => { fgc.fillStyle = c; fgc.fillRect(x, y, w_, h_); };
+  const vx = Math.round(AW * 0.72), vy = Math.round(AH * 0.6);   // Arenal: a near-perfect cone
+  for (let x = 0; x < AW; x++) {
+    const ridge = AH * 0.8 + Math.sin(x * 0.045) * 4 + Math.sin(x * 0.11 + 1) * 2.5 + Math.sin(x * 0.019 + 2) * 6;
+    const d = Math.abs(x - vx), cone = d < 4 ? vy + (d < 2 ? 1 : 0) : vy + Math.pow(d - 3, 1.3) * 0.62;
+    const top = Math.round(Math.min(ridge, cone));
+    R_(x, top, 1, AH - top, '#0a0f2c');
+    if (cone < ridge && x < vx - 1) P(x, top, '#26357a');   // moonlight on its left flank
+    else if (x % 3 === 0 && top === Math.round(ridge)) P(x, top, '#141d4a');
+  }
+  // the near ground: a strip of terrace, two floodlight towers with their beams, palms
+  const gy = Math.round(AH * 0.9);
+  R_(0, gy, AW, AH - gy, '#05071a');
+  for (let x = 0; x < AW; x += 5) R_(x, gy - 2, 3, 2, '#05071a');   // people along the terrace
+  const bulbs = [];
+  for (const tx of [Math.round(AW * 0.12), Math.round(AW * 0.88)]) {
+    const top = Math.round(AH * 0.52);
+    fgc.fillStyle = 'rgba(255,236,170,0.05)';   // the beam
+    for (let y = top + 6; y < gy; y++) { const sp = (y - top) * 0.55; fgc.fillRect(Math.round(tx - sp), y, Math.round(sp * 2), 1); }
+    R_(tx - 1, top + 5, 2, gy - top - 5, '#05071a');
+    for (let y = top + 8; y < gy; y += 6) { P(tx - 2, y, '#05071a'); P(tx + 1, y + 3, '#05071a'); }   // the lattice
+    R_(tx - 7, top - 1, 14, 7, '#05071a');
+    for (let j = 0; j < 2; j++) for (let i = 0; i < 4; i++) bulbs.push({ x: tx - 6 + i * 3 + 1, y: top + j * 3, ph: rnd() * 6 });
+  }
+  const palm = (px, py, hgt, lean) => {
+    for (let i = 0; i < hgt; i++) { const x = Math.round(px + lean * (i / hgt) ** 2 * 8); R_(x, py - i, 2, 1, '#05071a'); }
+    const cx = Math.round(px + lean * 8), cy = py - hgt;
+    for (const [dx, dy] of [[-1, 0.15], [1, 0.15], [-0.8, -0.35], [0.8, -0.35], [-0.35, 0.55], [0.4, 0.6], [0, -0.6]])
+      for (let k = 0; k < 11; k++) { const x = Math.round(cx + dx * k), y = Math.round(cy + dy * k + (k * k) * 0.045); R_(x, y, 2, 1, '#05071a'); }
+  };
+  palm(Math.round(AW * 0.22), gy, 30, 1); palm(Math.round(AW * 0.27), gy, 22, -1); palm(Math.round(AW * 0.8), gy, 26, -1);
+  // the drifting diagonals, as a pattern tile (canvas pixels)
+  const tile = document.createElement('canvas'); tile.width = tile.height = 32;
+  const tg = ctx2d(tile); tg.fillStyle = 'rgba(74,106,216,0.10)';
+  for (let i = 0; i < 16; i++) tg.fillRect(i * 2, 30 - i * 2, 2, 2);
+  return { sky: big(sky), fg: big(fg), stars, bulbs, crater: { x: vx, y: vy }, pat: null, tile };
+}
+// the wheel as a watermark: tinted the sky's blue, its pattern still showing
+const ghosts = [];
+function ghostWheel(f) {
+  if (ghosts[f]) return ghosts[f];
+  const w = wheelSprite(56, f), c = document.createElement('canvas'); c.width = w.width; c.height = w.height;
+  const g = ctx2d(c); g.drawImage(w, 0, 0); g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(40,70,170,0.72)'; g.fillRect(0, 0, c.width, c.height);
+  return (ghosts[f] = c);
+}
+function drawMenu(ctx, hud, t) {
+  const w = ctx.canvas.width, h = ctx.canvas.height;
+  if (!menuArt || menuArt.sky.width < w) menuArt = makeMenuArt(w, h);
+  const A = menuArt;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(A.sky, 0, 0);
+  for (const s of A.stars) if (Math.sin(t * 2.3 + s.ph * 7) > 0.6) { ctx.fillStyle = '#ffffff'; ctx.fillRect(s.x * 2 - 2, s.y * 2, 6, 2); ctx.fillRect(s.x * 2, s.y * 2 - 2, 2, 6); }   // a twinkle
+  if (!A.pat) A.pat = ctx.createPattern(A.tile, 'repeat');
+  const off = (Math.floor(t * 10) * 2) % 32;
+  ctx.save(); ctx.translate(off, 0); ctx.fillStyle = A.pat; ctx.fillRect(-off, 0, w, h); ctx.restore();
+  ctx.globalAlpha = 0.22;
+  const W1 = ghostWheel(Math.floor(t * 2) % 16), W2 = ghostWheel(15 - Math.floor(t * 1.6) % 16), ws = W1.width * 2;
+  ctx.drawImage(W1, -ws * 0.3, -ws * 0.25, ws, ws); ctx.drawImage(W2, w - ws * 0.7, h * 0.18, ws, ws);
+  ctx.globalAlpha = 1;
+  // the volcano's smoke: a few puffs rising and drifting off
+  for (let i = 0; i < 5; i++) {
+    const p = ((t * 0.12 + i / 5) % 1), x = (A.crater.x + p * 18 + Math.sin(p * 6 + i) * 2) * 2, y = (A.crater.y - 2 - p * 26) * 2, r = 2 + Math.round(p * 4);
+    ctx.fillStyle = `rgba(120,130,170,${(0.35 * (1 - p)).toFixed(2)})`; ctx.fillRect(Math.round(x) - r * 2, Math.round(y) - r, r * 4, r * 2);
+  }
+  ctx.drawImage(A.fg, 0, 0);
+  for (const b of A.bulbs) {   // the floodlights: warm, the odd one flickering
+    const on = Math.sin(t * 13 + b.ph * 11) > -0.95;
+    ctx.fillStyle = on ? 'rgba(255,236,170,0.18)' : 'rgba(0,0,0,0)'; ctx.fillRect(b.x * 2 - 2, b.y * 2 - 2, 8, 8);
+    ctx.fillStyle = on ? '#fff3c4' : '#6a6040'; ctx.fillRect(b.x * 2, b.y * 2, 4, 4);
+  }
+  if (hud) hud.clearRect(0, 0, CW, CH);
+  subpx.x = subpx.y = 0;
+}
+
 const venueDef = kind => venueArt().DEFS[kind] || venueArt().DEFS.estadio;
-window.Render = { RS, CW, CH, WM, subpx, prof, sounds, venueDef, draw, resetCam, event, drawLogo, drawText, textWidth,
+window.Render = { RS, CW, CH, WM, subpx, prof, sounds, venueDef, draw, drawMenu, resetCam, event, drawLogo, drawText, textWidth,
   replayStart, replayEnd, replayFrame, offsideStill, officials: () => fx.officials };
 })();

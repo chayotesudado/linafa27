@@ -69,8 +69,9 @@ function drawWorld(G) {
 function render(el) {
   R.prof.on = showFps;
   frameEl = el;
-  if (S.G && replay) drawReplay(el);
-  else if (S.G && ((running && !paused) || demo)) drawBlended(S.G, acc / DT); else drawWorld(S.G);
+  if (!running) { R.drawMenu(ctx, hctx, performance.now() / 1000); if (slid !== 'menu') { cv.style.transform = 'translate(0px,0px)'; slid = 'menu'; } }   // (no match behind the menu)
+  else if (S.G && replay) drawReplay(el);
+  else if (S.G && !paused) drawBlended(S.G, acc / DT); else drawWorld(S.G);
   // noises from the picture (the dog, the cows): only in a match being played, and not too many at once
   while (R.sounds.length) { const k = R.sounds.pop(); if (running && !paused && !replay && Snd.ctx) { if (k === 'bark') Snd.bark(); else if (k === 'moo') Snd.moo(); } }
   if (!showFps) return;
@@ -645,12 +646,11 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 const surname = n => n.split(' ').slice(-1)[0].toUpperCase();
 const scoreline = G => `${esc(G.teams[0].name)} ${G.teams[0].score} - ${G.teams[1].score} ${esc(G.teams[1].name)}`;
 
-function handleEvents(silent) {
+function handleEvents() {
   const G = S.G;
   for (const e of G.events) {
     R.event(e, G);
     if (e.type === 'offside') pendingOff = e.data;
-    if (silent) continue;
     switch (e.type) {
       case 'kick': Snd.kick(e.data); break;
       case 'header': Snd.thump(220, 0.06, 0.3); break;
@@ -797,7 +797,7 @@ function drawReplay(el) {
 }
 
 // ---------- menu / loop ----------
-let running = false, paused = false, demo = false, acc = 0, last = performance.now();
+let running = false, paused = false, acc = 0, last = performance.now();
 const SPEED = 0.8;   // game runs at 80% of real time: a touch slower, more deliberate
 
 function fillMenu() {
@@ -843,7 +843,7 @@ function startMatch() {
   try { localStorage.setItem('linafa27.menu', JSON.stringify(MENU_IDS.map(id => $(id).value))); } catch (e) {}
   R.resetCam(); resetReplay();
   $('menu').classList.add('hidden'); $('pause').classList.add('hidden');
-  running = true; demo = false; paused = false; acc = 0; keys.clear(); inputGate = true;
+  running = true; paused = false; acc = 0; keys.clear(); inputGate = true;
   Weather.start(S.G.weather);
   cv.focus();
 }
@@ -866,15 +866,6 @@ function quitToMenu(finished) {
   $('menu').classList.remove('hidden');
   $('start').focus();
   if (Snd.ctx) Music.start();
-  startDemo();
-}
-
-// attract mode: a CPU match plays behind the menu
-function startDemo() {
-  const a = Math.floor(Math.random() * TEAMS.length);
-  let b = Math.floor(Math.random() * (TEAMS.length - 1)); if (b >= a) b++;
-  S.newMatch(TEAMS[a], TEAMS[b === a ? (a + 1) % TEAMS.length : b], { p1: false, halfMinutes: 20, difficulty: 'normal', weather: 'random', venue: 'random' });
-  R.resetCam(); resetReplay(); demo = true; acc = 0;
 }
 
 $('start').addEventListener('click', startMatch);
@@ -883,7 +874,6 @@ for (const id of ['home', 'away']) $(id).addEventListener('change', showSheets);
 showSheets();
 menuMusic();
 $('start').focus();
-startDemo();
 const logo = $('logo');
 
 function frame(now) {
@@ -892,9 +882,9 @@ function frame(now) {
   pollPads(el);
   if (!running) padInfo();
   if (running && !paused) Weather.update(S.G.weather);
-  if ((running && !paused) || demo) {
+  if (running && !paused) {
     acc += el * SPEED;
-    const inp = demo ? {} : readInputs();
+    const inp = readInputs();
     const t0 = R.prof.on ? performance.now() : 0;
     if (replay) { advanceReplay(el); acc = 0; }
     while (!replay && acc >= DT) {
@@ -904,10 +894,10 @@ function frame(now) {
       // the flag's been up a moment: show why
       if (pendingOff && G.state === 'foul' && G.stateT > 0.8) { const d = pendingOff; pendingOff = null; if (startOffsideStill(G, d)) { acc = 0; break; } }
       if (pendingOff && G.state !== 'foul') pendingOff = null;
-      snapshot(G); S.step(inp); acc -= DT; record(G); handleEvents(demo);
+      snapshot(G); S.step(inp); acc -= DT; record(G); handleEvents();
     }
     if (R.prof.on) R.prof.ms.sim = (R.prof.ms.sim || 0) + performance.now() - t0;
-    if (S.G.state === 'fulltime' && S.G.stateT > S.FULLTIME_LEN) { if (demo) startDemo(); else if (running) quitToMenu(true); }
+    if (S.G.state === 'fulltime' && S.G.stateT > S.FULLTIME_LEN && running) quitToMenu(true);
   }
   render(el);
   if (!running && logo) R.drawLogo(logo, now / 1000);

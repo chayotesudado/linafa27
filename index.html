@@ -17,10 +17,11 @@
   </div>
 
   <div id="menu" class="overlay">
-    <canvas id="logo" width="400" height="64"></canvas>
+    <div class="logoband"><canvas id="logo" width="196" height="37"></canvas></div>
     <div class="pick">
     <div id="sheetHome" class="sheet"></div>
     <div class="form">
+      <div class="tag">Match</div>
       <label for="home">Home</label><select id="home"></select>
       <label for="away">Away</label><select id="away"></select>
       <label for="p2">Away played by</label>
@@ -50,8 +51,7 @@
     </div>
     <button id="start">KICK OFF</button>
     <div id="result"></div>
-    <div id="sndhint" class="off">&#9834; click or press any key for sound &#9834;</div>
-    <div id="padinfo"></div>
+    <div class="status"><div id="sndhint" class="off">&#9834; click or press any key for sound &#9834;</div><div id="padinfo"></div></div>
     <div class="help">
       <p><b>Attack:</b> &#x2715;/A pass · &#x25B3;/Y through ball · &#x25A1;/X long ball (hold = further) · &#x25CB;/B shoot (hold = harder, double tap = low) · R2 sprint</p>
       <p><b>Defend:</b> hold &#x2715;/A jockey · &#x25CB;/B tackle · &#x25A1;/X slide · L1 nearest man · hold R1 team-mate presses · hold &#x25B3;/Y keeper rushes out</p>
