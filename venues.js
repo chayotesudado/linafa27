@@ -62,18 +62,18 @@ function grass(x, y, base, o) {
 // the stadium's; nets/posts/flags: the goal's look; turf: what flies up from a kick or a slide.
 const DEFS = {
   estadio: { name: 'ESTADIO MUNICIPAL', crowd: 1, dust: 0 },
-  plaza: { name: 'PLAZA DE SAN RAFAEL', crowd: 0.22, dust: 1, posts: ['#cfcbc2', '#8c6c56'], flags: null, honk: true,
-    nets: { holes: 4, mesh: [222, 226, 220, 0.62] }, turf: ['#9c7748', '#b08a5a', '#7f5f3a', '#c9b08a', '#5a8a3a'] },
-  barrio: { name: 'CANCHA DE BARRIO', crowd: 0.4, dust: 0.25, posts: ['#ecebe4', '#a8a8a0'], flags: ['#e8321c', '#e8321c'], honk: true,
-    nets: { holes: 1, mesh: [232, 234, 230, 0.72] }, turf: ['#2f6a2b', '#4a8a3a', '#6b4f2a', '#3b7c36', '#8fae5a'] },
+  plaza: { name: 'PLAZA DE SAN RAFAEL', crowd: 0.22, dust: 1, posts: ['#cfcbc2', '#8c6c56'], flags: null,
+    nets: { mesh: [222, 226, 220, 0.62] }, turf: ['#9c7748', '#b08a5a', '#7f5f3a', '#c9b08a', '#5a8a3a'] },
+  barrio: { name: 'CANCHA DE BARRIO', crowd: 0.4, dust: 0.25, posts: ['#ecebe4', '#a8a8a0'], flags: ['#e8321c', '#e8321c'],
+    nets: { mesh: [232, 234, 230, 0.72] }, turf: ['#2f6a2b', '#4a8a3a', '#6b4f2a', '#3b7c36', '#8fae5a'] },
   playa: { name: 'PLAYA LOS ALMENDROS', crowd: 0.35, dust: 0.5, posts: ['#e8e2d0', '#b0a488'], flags: ['#ffd400', '#ffd400'], sea: true,
-    nets: { holes: 0, mesh: [60, 150, 96, 0.8], shade: [48, 120, 80, 0.85] }, turf: ['#d3ba82', '#e4cf9b', '#b9a172', '#7a9a4a'] },
-  cafetal: { name: 'EL CAFETAL', crowd: 0.3, dust: 0.1, posts: ['#ecebe4', '#a8a8a0'], flags: ['#ff8a1a', '#ff8a1a'], fog: true, honk: true,
-    nets: { holes: 0, mesh: [234, 236, 232, 0.74] }, turf: ['#2f7a2b', '#5aa84a', '#743e26', '#3b8c36', '#8a4e32'] },
+    nets: { mesh: [60, 150, 96, 0.8], shade: [48, 120, 80, 0.85] }, turf: ['#d3ba82', '#e4cf9b', '#b9a172', '#7a9a4a'] },
+  cafetal: { name: 'EL CAFETAL', crowd: 0.3, dust: 0.1, posts: ['#ecebe4', '#a8a8a0'], flags: ['#ff8a1a', '#ff8a1a'], fog: true,
+    nets: { mesh: [234, 236, 232, 0.74] }, turf: ['#2f7a2b', '#5aa84a', '#743e26', '#3b8c36', '#8a4e32'] },
   liceo: { name: 'CANCHA DEL LICEO', crowd: 0.45, dust: 0.4, posts: ['#f2f2ea', '#b0b4bc'], flags: ['#2a5ad8', '#f2f2ea'],
-    nets: { holes: 0, mesh: [236, 240, 236, 0.76] }, turf: ['#8a9a4a', '#a8a85a', '#957046', '#ad8858'] },
-  potrero: { name: 'EL POTRERO', crowd: 0.2, dust: 0.3, posts: ['#9c7650', '#6e5034'], flags: null, honk: true,
-    nets: { holes: 6, mesh: [226, 226, 214, 0.6] }, turf: ['#2f6a2b', '#4a8a3a', '#6b4f2a', '#3b7c36', '#5a4026'] },
+    nets: { mesh: [236, 240, 236, 0.76] }, turf: ['#8a9a4a', '#a8a85a', '#957046', '#ad8858'] },
+  potrero: { name: 'EL POTRERO', crowd: 0.2, dust: 0.3, posts: ['#9c7650', '#6e5034'], flags: null,
+    nets: { mesh: [226, 226, 214, 0.6] }, turf: ['#2f6a2b', '#4a8a3a', '#6b4f2a', '#3b7c36', '#5a4026'] },
 };
 
 // ---------- drawing on the art canvas ----------
@@ -106,24 +106,47 @@ function sign(pt, x, y, w, h, text, bg, fg, edge) {
   });
 }
 
-// a parked car, pickup or motorbike seen from above (v: nose up or down the screen, long along y)
+// a parked car, pickup, motorbike or bus seen from above (v: long along y; rnd: which way its nose points),
+// sized against the players: a car is about two of them long
 const CAR_COLS = ['#c8322a', '#e8e4dc', '#2a4a9a', '#7a7e86', '#1c1c22', '#d8b83a', '#3a7a4a', '#9a4a8a', '#5a8ab0', '#b86a2a'];
+const CAR_DIM = { car: [38, 17], pickup: [44, 18], moto: [15, 6], bus: [84, 22] };
 function car(pt, x, y, v, col, kind, rnd) {
-  const lenB = kind === 'pickup' ? 20 : kind === 'moto' ? 7 : kind === 'bus' ? 44 : 17, wid = kind === 'moto' ? 3 : kind === 'bus' ? 11 : 9;
-  const w = v ? wid : lenB, h = v ? lenB : wid;
-  if (kind !== 'moto') pt.shadowRect(x, y, w, h);
+  const [len, wid] = CAR_DIM[kind], flip = rnd && kind !== 'bus' ? rnd() < 0.5 : false;
+  const w = v ? wid : len, h = v ? len : wid;
+  pt.shadowRect(x, y, w, h);
   pt.obj(() => {
-    const dk = css(mul(C(col), 0.7)), lt = css(mixc(C(col), [255, 255, 255], 0.25)), glass = '#34465a', glassL = '#6a8094';
-    pt.R(x - 1, y - 1, w + 2, h + 2, OUT); pt.R(x, y, w, h, col);
-    if (kind === 'moto') { pt.R(x, y + 1, w, 2, '#1c1c22'); pt.P(x + 1, y + 4, glassL); return; }
-    // along its length: bonnet, windscreen, roof, rear window, boot (a pickup: cab then the bed)
-    const seg = (a, b, c) => (v ? pt.R(x + 1, y + a, w - 2, b, c) : pt.R(x + a, y + 1, b, h - 2, c));
-    const L_ = lenB;
-    if (kind === 'bus') { seg(2, 4, glass); seg(6, L_ - 8, lt); for (let i = 8; i < L_ - 4; i += 5) seg(i, 1, dk); seg(L_ - 3, 2, glass); }
-    else if (kind === 'pickup') { seg(4, 3, glass); seg(7, 4, lt); seg(11, 1, glass); seg(12, L_ - 13, dk); seg(13, L_ - 15, css(mul(C(col), 0.55))); }
-    else { seg(4, 3, glass); seg(7, 5, lt); seg(12, 2, glassL); }
-    // side edge in shadow
-    if (v) pt.R(x + w - 1, y, 1, h, dk); else pt.R(x, y + h - 1, w, 1, dk);
+    const dk = css(mul(C(col), 0.7)), dk2 = css(mul(C(col), 0.5)), lt = css(mixc(C(col), [255, 255, 255], 0.25));
+    const glass = '#34465a', glassL = '#6a8094', tyre = '#16161a', head = '#f4f0d8', tail = '#d8231c';
+    // a rectangle in the car's own frame: a along its length from the nose, b across it
+    const rc = (a, b, la, lb, c) => { if (flip) a = len - a - la; if (v) pt.R(x + b, y + a, lb, la, c); else pt.R(x + a, y + b, la, lb, c); };
+    if (kind === 'moto') {
+      rc(-1, 1, len + 2, 4, OUT); rc(3, -1, 3, wid + 2, OUT);
+      rc(0, 2, 4, 2, tyre); rc(11, 2, 4, 2, tyre); rc(4, 1, 7, 4, col); rc(7, 2, 4, 2, '#1c1c22'); rc(4, 0, 1, wid, '#3a3a40'); rc(4, 2, 1, 2, head);
+      return;
+    }
+    const wheels = kind === 'bus' ? [10, 62] : kind === 'pickup' ? [6, 31] : [5, 27];
+    for (const a of wheels) rc(a, -2, kind === 'bus' ? 8 : 6, wid + 4, tyre);   // the tyres show at the sides
+    rc(-1, -1, len + 2, wid + 2, OUT); rc(0, 0, len, wid, col);
+    if (kind === 'bus') {
+      rc(1, 2, 5, wid - 4, glass); rc(2, 3, 1, wid - 6, glassL); rc(0, 2, 1, 3, head); rc(0, wid - 5, 1, 3, head);
+      rc(7, 1, len - 10, wid - 2, lt); for (let a = 12; a < len - 6; a += 6) rc(a, 1, 1, wid - 2, col);
+      for (const a of [24, 54]) { rc(a, 7, 7, 8, dk); rc(a + 1, 8, 5, 6, dk2); }   // roof hatches
+      rc(len - 3, 4, 2, wid - 8, glass); rc(len - 1, 1, 1, 3, tail); rc(len - 1, wid - 4, 1, 3, tail);
+    } else {
+      rc(0, 0, 1, wid, dk); rc(1, 1, 2, 3, head); rc(1, wid - 4, 2, 3, head);   // bumper, headlights
+      rc(3, (wid >> 1), 7, 1, lt);   // the crease down the bonnet
+      rc(10, 2, 5, wid - 4, glass); rc(11, 3, 1, wid - 7, glassL);   // windscreen
+      rc(11, -1, 2, 1, dk2); rc(11, wid, 2, 1, dk2);   // mirrors
+      const roofEnd = kind === 'pickup' ? 23 : 25;
+      rc(15, 2, roofEnd - 15, wid - 4, lt); rc(15, 1, roofEnd - 15, 1, glass); rc(15, wid - 2, roofEnd - 15, 1, glass);
+      if (kind === 'pickup') {
+        rc(23, 2, 2, wid - 4, glass);
+        rc(26, 1, len - 28, wid - 2, dk); rc(27, 2, len - 30, wid - 4, dk2);   // the bed
+        for (let a = 29; a < len - 3; a += 4) rc(a, 2, 1, wid - 4, css(mul(C(col), 0.42)));
+      } else { rc(25, 2, 4, wid - 4, glass); rc(29, (wid >> 1), len - 31, 1, lt); }
+      rc(len - 1, 0, 1, wid, dk); rc(len - 2, 1, 1, 3, tail); rc(len - 2, wid - 4, 1, 3, tail);
+    }
+    rc(0, wid - 1, len, 1, dk);   // the side in shadow
   });
 }
 
@@ -362,7 +385,16 @@ function layout(kind, pt, v, light, seats, r) {
     for (let y = y0; y < y0 + h; y++) for (let x = -PM; x < W + PM; x++) { const n = vnoise(x, y, 9, 64); P(x, y, css(n > 0.7 ? [76, 76, 80] : [66, 66, 71])); }
     for (let x = -PM; x < W + PM; x += 10) R(x, y0 + (h >> 1), 6, 1, 'rgba(216,178,58,0.8)');
   });
-  const carRow = (x, y0, y1, gap, v_, kinds) => { for (let y = y0; y < y1; y += gap + Math.floor(r() * 10)) { if (r() < 0.2) continue; const k = kinds[Math.floor(r() * kinds.length)]; car(pt, x + (k === 'moto' ? 3 : 0), y, v_, CAR_COLS[Math.floor(r() * CAR_COLS.length)], k, r); } };
+  // cars parked nose to tail down a street (x: the kerb side of the lane), with gaps where nobody parked
+  const carRow = (x, y0, y1, gap, kinds, skip) => {
+    for (let y = y0; y < y1;) {
+      if (r() < skip) { y += 24 + Math.floor(r() * 30); continue; }
+      const k = kinds[Math.floor(r() * kinds.length)], [len, wid] = CAR_DIM[k];
+      if (y + len > y1) break;
+      car(pt, x + ((17 - wid) >> 1), y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], k, r);
+      y += len + gap + Math.floor(r() * gap);
+    }
+  };
   const coffee = (x0, y0, x1, y1) => pt.obj(() => {   // rows of coffee bushes on the red earth, following the hill
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) P(x, y, css(mixc(RED_SOIL[0], RED_SOIL[1], vnoise(x, y, 5, 65))));
     for (let y = y0 + 3; y < y1 - 2; y += 8) for (let x = x0 + 2; x < x1 - 2; x += 5) {
@@ -375,7 +407,7 @@ function layout(kind, pt, v, light, seats, r) {
     // the plaza in front of the church: a kerb, the street round it with cars parked, houses beyond
     fence(pt, 'curb', null, r);
     sidewalk(-33, 8); street(-62, 29, -48); sidewalk(W + 25, 8); street(W + 33, 29, W + 47);
-    carRow(-60, -60, L + 40, 26, true, ['car', 'car', 'pickup', 'moto']); carRow(W + 50, -40, L + 60, 26, true, ['car', 'pickup', 'car', 'moto']);
+    carRow(-50, -70, L + 60, 10, ['car', 'car', 'pickup', 'moto'], 0.35); carRow(W + 34, -60, L + 70, 10, ['car', 'pickup', 'car', 'moto'], 0.35);
     for (let y = -100; y < L + 100; y += 40 + Math.floor(r() * 30)) { house(pt, -110, y, 46, 26, WALLS[Math.floor(r() * WALLS.length)], 'zinc', 0, r); house(pt, W + 64, y + 10, 46, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 0, r); }
     // the church at the top end: its steps, the white front with a bell tower, the tiled roof
     pt.obj(() => { R(W / 2 - 80, -48, 160, 14, '#c8c4b8'); for (let x = W / 2 - 80; x < W / 2 + 80; x += 10) R(x, -48, 1, 14, '#b4b0a4'); R(W / 2 - 40, -48, 80, 3, '#d8d4c8'); R(W / 2 - 40, -45, 80, 2, '#a8a498'); });
@@ -406,7 +438,7 @@ function layout(kind, pt, v, light, seats, r) {
     pt.obj(() => { for (let y = -PM; y < L + PM; y++) for (let x = -PM; x < -26; x++) if (pr(x, y, 81) < 0.04) P(x, y, 'rgba(30,60,20,0.35)'); });
     steps(pt, -31, L / 2 - 110, 220, 4, -1, '#b4b0a6');
     for (let row = 0; row < 4; row++) for (let k = 0; k < 13; k++) if (r() < 0.55) S(-34 - row * 7, L / 2 - 104 + k * 16 + r() * 6, { row });
-    sidewalk(W + 26, 8); street(W + 34, 30, W + 49); carRow(W + 38, -60, L + 60, 24, true, ['car', 'car', 'pickup', 'moto', 'car']);
+    sidewalk(W + 26, 8); street(W + 34, 30, W + 49); carRow(W + 35, -70, L + 70, 6, ['car', 'car', 'pickup', 'moto', 'car'], 0.2);
     for (let y = -100; y < L + 100; y += 44 + Math.floor(r() * 20)) house(pt, W + 66, y, 50, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.25 ? 'redzinc' : 'zinc', 0, r);
     for (let x = -100; x < W + 100; x += 48 + Math.floor(r() * 20)) house(pt, x, -104, 44, 26, WALLS[Math.floor(r() * WALLS.length)], r() < 0.3 ? 'redzinc' : 'zinc', 12, r);
     hstreet(L + 50, 22);
@@ -437,7 +469,7 @@ function layout(kind, pt, v, light, seats, r) {
     for (let y = 0; y < L; y += 120) palm(pt, W + 76, y + 30, 15);
     house(pt, W + 34, L / 2 - 40, 46, 40, '#e8d8a8', 'thatch', 8, r);
     sign(pt, W + 36, L / 2 + 10, 42, 9, 'SODA', '#3a8a3a', '#ffffff');
-    for (let y = 60; y < L - 60; y += 70) if (r() < 0.7) car(pt, W + 40 + Math.floor(r() * 10), y + (y > L / 2 - 60 && y < L / 2 + 60 ? 140 : 0), true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.4 ? 'pickup' : 'car', r);
+    for (let y = 40; y < L - 60; y += 80) if (r() < 0.7 && (y < L / 2 - 100 || y > L / 2 + 40)) car(pt, W + 36 + Math.floor(r() * 6), y + Math.floor(r() * 16), true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.4 ? 'pickup' : 'car', r);
     for (let k = 0; k < 6; k++) tree(pt, -10 + k * 125 + r() * 30, L + 64 + r() * 14, 9, 'uva', r);
     pt.obj(() => { for (let k = 0; k < 7; k++) { const x = -36 - Math.floor(r() * 16), y = 40 + Math.floor(r() * (L - 80)); R(x - 1, y - 1, 6, 5, OUT); R(x, y, 4, 3, r() < 0.5 ? '#2a5ad8' : '#e8e4dc'); R(x, y, 4, 1, '#f2f2ea'); } });   // coolers
     for (let k = 0; k < 16; k++) S(-33 - r() * 14, 30 + r() * (L - 60), { dress: 'beach', kid: r() < 0.25 });
@@ -450,7 +482,7 @@ function layout(kind, pt, v, light, seats, r) {
     fence(pt, 'wood', [[W / 2 - 50, -35, 100, 9, 'BENEFICIO LA LOMA', '#3a2a1a', '#f2d23a']], r);
     coffee(-PM, -PM, -62, L + PM); coffee(W + 52, -PM, W + PM, L + PM); coffee(-62, -PM, W + 52, -58); coffee(-62, L + 62, W + 52, L + PM);
     pt.obj(() => { for (let y = -PM; y < L + PM; y++) for (let x = W + 30; x < W + 52; x++) P(x, y, css(mul(mixc(RED_SOIL[0], C('#a8724a'), vnoise(x, y, 6, 68)), pr(x, y, 69) < 0.03 ? 0.85 : 1))); });
-    for (let y = 20; y < L; y += 90 + Math.floor(r() * 40)) car(pt, W + 36, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.7 ? 'pickup' : 'car', r);
+    for (let y = 20; y < L; y += 90 + Math.floor(r() * 40)) car(pt, W + 33, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], r() < 0.7 ? 'pickup' : 'car', r);
     for (let y = -20; y < L + 40; y += 110) tree(pt, -56, y + Math.floor(r() * 30), 15, 'poro', r);
     for (let x = 30; x < W; x += 140) tree(pt, x + Math.floor(r() * 40), -66, 14, 'poro', r);
     house(pt, W - 120, -112, 54, 26, '#f4f0e4', 'redzinc', 14, r);
@@ -476,7 +508,7 @@ function layout(kind, pt, v, light, seats, r) {
       const st = ['#1c3a9a', '#f2f2ea', '#d8231c', '#d8231c', '#f2f2ea', '#1c3a9a'];
       R(-49, -97, 19, 13, OUT); st.forEach((c, i) => R(-48, -96 + i * 2, 17, 2, c));
     });
-    hstreet(L + 46, 22); car(pt, W / 2 - 20, L + 48, false, '#e8c838', 'bus', r);
+    hstreet(L + 45, 28); car(pt, W / 2 - 42, L + 48, false, '#e8c838', 'bus', r);
     for (let k = 0; k < 4; k++) S(W + 33 + r() * 6, 80 + r() * (L - 160), { stand: true, dress: r() < 0.6 ? 'school' : null });
     return { critters: [] };
   }
@@ -485,12 +517,12 @@ function layout(kind, pt, v, light, seats, r) {
     // pickups on the right with people stood in the back, the farmhouse at the top end
     fence(pt, 'wire', null, r);
     tree(pt, -96, L * 0.38, 30, 'guanacaste', r); tree(pt, -84, L * 0.88, 20, 'guanacaste', r); tree(pt, W + 96, -40, 24, 'guanacaste', r);
-    pt.obj(() => { for (let y = -PM; y < L + PM; y++) for (let x = W + 32; x < W + 50; x++) P(x, y, css(dirt(x, y, 0))); });
+    pt.obj(() => { for (let y = -PM; y < L + PM; y++) for (let x = W + 30; x < W + 56; x++) P(x, y, css(dirt(x, y, 0))); });
     const beds = [];
-    for (let y = 30; y < L; y += 110 + Math.floor(r() * 50)) { car(pt, W + 36, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], 'pickup', r); beds.push(y); }
+    for (let y = 30; y < L; y += 110 + Math.floor(r() * 50)) { car(pt, W + 34, y, true, CAR_COLS[Math.floor(r() * CAR_COLS.length)], 'pickup', null); beds.push(y); }
     house(pt, 40, -112, 70, 28, '#f4f0e4', 'redzinc', 16, r);
     pt.obj(() => { for (let x = 130; x < 260; x += 2) { R(x, -70, 2, 1, '#7a5a3a'); R(x, -64, 2, 1, '#7a5a3a'); } for (let x = 130; x <= 260; x += 26) R(x, -72, 2, 10, '#5a3e22'); });   // the corral
-    for (const y of beds) for (let k = 0; k < 2; k++) if (r() < 0.75) S(W + 39 + k * 3, y + 15 + k * 2, { stand: true, dress: 'campo' });
+    for (const y of beds) for (let k = 0; k < 2; k++) if (r() < 0.75) S(W + 39 + k * 7, y + 33 + k * 5, { stand: true, dress: 'campo' });
     for (let k = 0; k < 4; k++) S(W + 28 + r() * 2, 60 + r() * (L - 120), { stand: true, dress: 'campo', kid: r() < 0.3 });
     for (let k = 0; k < 3; k++) S(W / 2 + (r() - 0.5) * 300, -41, { stand: true, dress: 'campo', kid: r() < 0.5 });
     return { critters: [['cow', -46, L * 0.3], ['cow', -58, L * 0.46], ['cow', -44, L * 0.58], ['cow', -52, L * 0.74], ['cow', -50, L * 0.14],
@@ -591,16 +623,26 @@ function updateCritters(cs, G, dt, sounds) {
     c.t -= dt; c.ph += dt;
     let sp = 0;
     if (c.kind === 'dog') {
-      // a ball gone out near him: after it, barking
-      const loose = (G.state === 'out' || G.state === 'goal') && Math.hypot(b.x - c.x, b.y - c.y) < 140;
-      if (loose) { c.tx = b.x; c.ty = b.y + 2; c.st = 'run'; if (Math.random() < dt * 1.2) sounds.push('bark'); }
+      // play coming his way (the ball, or anyone running at him): he legs it, along the run-off away from it
+      const live = G.state === 'play', db = Math.hypot(b.x - c.x, b.y - c.y);
+      let near = null, dn = 34;
+      for (const t of G.teams) for (const p of t.players) { const d = Math.hypot(p.x - c.x, p.y - c.y); if (d < dn) { dn = d; near = p; } }
+      const threat = live && db < 110 ? b : near;
+      if (threat && c.st !== 'flee') {
+        const side = c.x < 0 || c.x > W;   // in the run-off down a side, he runs up or down it; at an end, across it
+        if (c.x >= 0 && c.x <= W && c.y >= 0 && c.y <= L) { const l = c.x, r_ = W - c.x, t_ = c.y, bt = L - c.y, m = Math.min(l, r_, t_, bt); [c.tx, c.ty] = m === l ? [-14, c.y] : m === r_ ? [W + 14, c.y] : m === t_ ? [c.x, -14] : [c.x, L + 16]; }
+        else if (side) { const go = d => clamp(c.y + d * (120 + Math.random() * 60), -16, L + 22), dir = c.y >= threat.y ? 1 : -1; c.tx = c.x; c.ty = go(dir); if (Math.abs(c.ty - c.y) < 40) c.ty = go(-dir); }   // (cornered: past it the other way)
+        else { const go = d => clamp(c.x + d * (120 + Math.random() * 60), -16, W + 16), dir = c.x >= threat.x ? 1 : -1; c.ty = c.y; c.tx = go(dir); if (Math.abs(c.tx - c.x) < 40) c.tx = go(-dir); }
+        c.st = 'flee'; c.t = 1.6;
+      } else if (c.st === 'flee') { if (c.t <= 0) { c.st = 'sit'; c.t = 0.4; } }
+      // a ball gone out near him, nobody about: after it, barking
+      else if (G.state === 'out' && db < 140 && !near) { c.tx = b.x; c.ty = b.y + 2; c.st = 'run'; if (Math.random() < dt * 1.2) sounds.push('bark'); }
       else if (c.t <= 0) {
         const k = Math.random();
         if (c.st === 'run' || c.st === 'trot' || k < 0.45) { c.st = ['sit', 'lie', 'sniff', 'sit'][Math.floor(Math.random() * 4)]; c.t = 2 + Math.random() * 6; }
         else { [c.tx, c.ty] = roam(c); c.st = 'trot'; c.t = 12; }
       }
-      if (G.state === 'goal' && Math.random() < dt * 0.4) sounds.push('bark');
-      sp = c.st === 'run' ? 70 : c.st === 'trot' ? 26 : 0;
+      sp = c.st === 'flee' ? 110 : c.st === 'run' ? 70 : c.st === 'trot' ? 26 : 0;
     } else if (c.kind === 'cow') {
       if (c.t <= 0) { if (c.st === 'walk' || Math.random() < 0.7) { c.st = Math.random() < 0.75 ? 'graze' : 'up'; c.t = 4 + Math.random() * 10; } else { [c.tx, c.ty] = roam(c); c.st = 'walk'; c.t = 14; } if (Math.random() < 0.08) sounds.push('moo'); }
       sp = c.st === 'walk' ? 5 : 0;
@@ -610,7 +652,7 @@ function updateCritters(cs, G, dt, sounds) {
     }
     if (sp) {
       const dx = c.tx - c.x, dy = c.ty - c.y, d = Math.hypot(dx, dy);
-      if (d < 2) { if (c.st !== 'run') c.t = 0; }
+      if (d < 2) { if (c.st !== 'run' && c.st !== 'flee') c.t = 0; }
       else { const s = Math.min(sp, d * 3); c.x += dx / d * s * dt; c.y += dy / d * s * dt; if (Math.abs(dx) > 1) c.dir = dx > 0 ? 1 : -1; c.moving = true; }
     } else c.moving = false;
   }
@@ -619,7 +661,7 @@ function drawCritters(ctx, cs, ox, oy, RS, K, CW, CH) {
   for (const c of cs) {
     const fr = critFrames(c.kind, c.look);
     let pose;
-    if (c.kind === 'dog') pose = c.moving ? (Math.floor(c.ph * (c.st === 'run' ? 12 : 7)) & 1 ? 'trot1' : 'trot0') : c.st === 'trot' || c.st === 'run' ? 'sit' : c.st;
+    if (c.kind === 'dog') pose = c.moving ? (Math.floor(c.ph * (c.st === 'run' || c.st === 'flee' ? 13 : 7)) & 1 ? 'trot1' : 'trot0') : c.st === 'trot' || c.st === 'run' || c.st === 'flee' ? 'sit' : c.st;
     else if (c.kind === 'cow') pose = c.moving ? (Math.floor(c.ph * 2) & 1 ? 'up' : 'graze') : c.st === 'up' ? 'up' : 'graze';
     else pose = c.st === 'peck' && Math.floor(c.ph * 5) & 1 ? 'peck' : 'a';
     if (!fr[pose]) pose = c.kind === 'dog' ? 'sit' : Object.keys(fr)[0];
@@ -632,7 +674,7 @@ function drawCritters(ctx, cs, ox, oy, RS, K, CW, CH) {
 }
 
 // how the venue dresses its spectators (a look from render.js's fanLook, changed in place)
-const SCHOOL = { shirt: '#f4f4ee', pants: '#1c2a5a' };
+const SCHOOL = { shirt: '#8ec8ec', pants: '#1c2a5a' };   // the public schools' light blue shirt, navy trousers
 function dress(look, seat, h) {
   if (seat.kid) look.kid = true;
   const u = k => (hash3(h, k, 99) % 1000) / 1000;

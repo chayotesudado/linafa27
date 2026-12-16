@@ -284,7 +284,7 @@ const Snd = {
       t += d + 0.12;
     }
   },
-  // the grounds' own noises: a stray dog, a cow over the fence, car horns out on the street after a goal
+  // the grounds' own noises: a stray dog, a cow over the fence
   bark() {
     const c = this.ctx; if (!c) return;
     const t = c.currentTime + Math.random() * 0.1, f0 = 380 + Math.random() * 220;
@@ -304,17 +304,6 @@ const Snd = {
     lp.type = 'lowpass'; lp.frequency.setValueAtTime(500, t); lp.frequency.linearRampToValueAtTime(900, t + 0.4); lp.frequency.linearRampToValueAtTime(300, t + 1.3);
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.05, t + 0.15); g.gain.setValueAtTime(0.05, t + 0.9); g.gain.exponentialRampToValueAtTime(0.001, t + 1.4);
     o.connect(lp).connect(g).connect(this.out); o.start(t); o.stop(t + 1.45);
-  },
-  honk(at) {   // two cars outside, pi-pi-piii
-    const c = this.ctx; if (!c) return;
-    for (const [f, d0] of [[415, 0], [523, 0.5]]) [0, 0.18, 0.36].forEach((dt, i) => {
-      const t = at + d0 + dt, len = i === 2 ? 0.45 : 0.12;
-      for (const m of [1, 1.26]) {
-        const o = c.createOscillator(), g = c.createGain(); o.type = 'square'; o.frequency.value = f * m;
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.025, t + 0.01); g.gain.setValueAtTime(0.025, t + len - 0.02); g.gain.linearRampToValueAtTime(0, t + len);
-        o.connect(g).connect(this.out); o.start(t); o.stop(t + len + 0.02);
-      }
-    });
   },
   // The goal sting, after the old TV one: four laser "piew"s. The batucada (GoalSamba) takes over after.
   lasers(t0) {
@@ -689,7 +678,6 @@ function handleEvents(silent) {
         if (!Snd.ctx) break;
         const t0 = Snd.ctx.currentTime + 0.05;
         Snd.lasers(t0); GoalSamba.start(t0 + 0.85);
-        if (R.venueDef(G.venue.kind).honk) Snd.honk(t0 + 1.2);
         break;
       }
       case 'lightning': Weather.thunder(e.data.near); break;

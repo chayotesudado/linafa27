@@ -67,8 +67,14 @@ const VENUES = {
   playa:    { fric: 1.75, bounce: -0.14, bobble: 0.25, slope: 0, mud: 0.5, crowdZ: 0 },
   cafetal:  { fric: 1.12, bounce: 0,     bobble: 0.45, slope: 7, mud: 1.4, crowdZ: 0 },
   liceo:    { fric: 0.9,  bounce: 0.06,  bobble: 0.3,  slope: 0, mud: 1.3, crowdZ: 0 },
-  potrero:  { fric: 1.25, bounce: -0.03, bobble: 1.1,  slope: 0, mud: 1.8, crowdZ: 0 },
+  potrero:  { fric: 1.25, bounce: -0.03, bobble: 1.1,  slope: 0, mud: 1.8, crowdZ: 0, net: 'none' },
 };
+// Torn nets: the holes in the back of each goal, as [u across the goal 0..1, height, half-width, half-height]
+// in world units. A ball that hits the back net where there's a hole goes straight through and on behind the
+// goal; render.js cuts the same holes out of the drawn net. (net: 'none' is a bare frame: nothing stops it.)
+// (mostly low by the posts, where shots go in and the net comes off its pegs)
+VENUES.plaza.holes = { top: [[0.12, 4, 9, 6], [0.7, 13, 7, 5]], bottom: [[0.88, 4, 9, 6], [0.26, 13, 6, 4]] };
+VENUES.barrio.holes = { top: [[0.87, 3, 7, 5]], bottom: [[0.1, 4, 7, 5]] };
 const VENUE_KINDS = Object.keys(VENUES);
 function pickVenue(kind) { return VENUES[kind] ? kind : VENUE_KINDS[Math.floor(Math.random() * VENUE_KINDS.length)]; }
 
@@ -2032,7 +2038,7 @@ function updateBall(dt) {
   const py = b.y, px = b.x;
   b.x += b.vx * dt; b.y += b.vy * dt; b.roll += Math.hypot(b.vx, b.vy) * dt;
   goalFrame(b, py);
-  if (G.state === 'out') outOfBounds(b, px, py);
+  if (G.state === 'out' || (G.state === 'goal' && !b.inNet)) outOfBounds(b, px, py);
 }
 
 function goalFrame(b, py) {
@@ -2055,6 +2061,11 @@ function goalFrame(b, py) {
   if (b.inNet) {
     const yl = b.inNet < 0 ? -GOAL_D + 1 : L + 1, yh = b.inNet < 0 ? -1 : L + GOAL_D - 1;
     const xl = W / 2 - GOAL_W / 2 + 1, xh = W / 2 + GOAL_W / 2 - 1;
+    if (b.inNet < 0 ? b.y < yl : b.y > yh) {   // at the back of the net: through a hole in it, or stopped
+      const hs = G.venue.holes && G.venue.holes[b.inNet < 0 ? 'top' : 'bottom'];
+      const hole = hs && hs.find(([u, hz, rx, rz]) => ((b.x - (W / 2 - GOAL_W / 2 + u * GOAL_W)) / (rx - 1)) ** 2 + ((b.z - hz) / (rz - 1)) ** 2 < 1);
+      if (hole) { b.inNet = 0; b.vx *= 0.9; b.vy *= 0.85; emit('nethole', { top: b.y < 0 }); return; }
+    }
     if (b.y < yl || b.y > yh) { b.y = clamp(b.y, yl, yh); b.vy *= -0.2; b.vx *= 0.5; }
     if (b.x < xl || b.x > xh) { b.x = clamp(b.x, xl, xh); b.vx *= -0.2; }
     if (b.z > GOAL_H - 1) { b.z = GOAL_H - 1; b.vz = Math.min(b.vz, 0); }
@@ -2107,7 +2118,8 @@ function outOfBounds(b, px, py) {
       const pos = b[axis], prev = axis === 'y' ? py : px;
       if (hit(pos, prev, line, dir)) {
         b[axis] = line - dir * 0.5;
-        if (axis === 'y') { b.vy = -b.vy * 0.45; b.vx *= 0.8; } else { b.vx = -b.vx * 0.45; b.vy *= 0.8; }
+        const k = G.state === 'goal' ? 0.12 : 0.45;   // (a goal gone through the net dies against the fence behind)
+        if (axis === 'y') { b.vy = -b.vy * k; b.vx *= 0.8; } else { b.vx = -b.vx * k; b.vy *= 0.8; }
         emit('board', Math.hypot(b.vx, b.vy));
       }
     }
@@ -2126,7 +2138,7 @@ function scoreGoal(team, top) {
   team.score++; ST(team, 'goals'); if (countering(team)) ST(team, 'cGoals');
   { const age = G.clock - (team._wonT || 0); ST(team, age < 4 ? 'gA4' : age < 10 ? 'gA10' : 'gA99'); ST(team, sc && sc.team === team && b.z > 6 ? 'gHead' : 'gFoot'); ST(team, 'gDist', sc ? Math.hypot(W / 2 - sc.x, oppGoalY(team) - sc.y) : 0); }
   G.state = 'goal'; G.stateT = 0;
-  b.owner = null; b.inNet = top ? -1 : 1; b.after = null;
+  b.owner = null; b.inNet = G.venue.net === 'none' ? 0 : top ? -1 : 1; b.after = null;   // (a bare frame: it rolls on behind)
   resetHumans();
   G.lastGoal = { team, scorer: sc ? sc.name : '', og: !!(sc && sc.team !== team), minute: minute(),
     scorerP: sc && sc.team === team ? sc : null, end: top ? -1 : 1 };

@@ -311,12 +311,12 @@ function netGeom(top) {
 const NET_SCEN = [];
 for (const pos of [0.25, 0.5, 0.75]) for (const high of [0, 1]) for (const hard of [0, 1]) NET_SCEN.push({ pos, high, hard });
 const netScenario = (u, high, hard) => (u < 0.4 ? 0 : u > 0.6 ? 2 : 1) * 4 + (high ? 2 : 0) + (hard ? 1 : 0);
-function makeNetSheet(top, style) {
+function makeNetSheet(top, style, venueHoles) {
   style = style || {};
   const G = netGeom(top), { w, h } = G, P = NET_PAD, cw = w + 2 * P, ch = h + 2 * P;
-  // a poor ground's net has holes in it (the same holes in every frame of the bulge, in the net's own coordinates)
-  const hr = rng(top ? 77 : 78), holes = [];
-  for (let k = 0; k < (style.holes || 0); k++) holes.push([hr() * w, hr() * h, 3 + hr() * 6, 2 + hr() * 4]);
+  // a poor ground's net has holes in its back: the sim's holes (a ball goes through them), from height on the
+  // back net to rows of the image, the same in every frame of the bulge
+  const holes = ((venueHoles && venueHoles[top ? 'top' : 'bottom']) || []).map(([u, z, rx, rz]) => [u * w, top ? G.H - 2 - z : G.D + G.H - z, rx, rz]);
   const holed = (X, Y) => holes.some(([hx, hy, rx, ry]) => ((X - hx) / rx) ** 2 + ((Y - hy) / ry) ** 2 < 1);
   const sheet = document.createElement('canvas'); sheet.width = cw * (NET_FRAMES + 1); sheet.height = ch * NET_SCEN.length;
   const sg = ctx2d(sheet);
@@ -362,6 +362,16 @@ function makeNetSheet(top, style) {
         prev = q;
       }
     }
+    // a tear's frayed edge: broken strand ends hanging in, drooping
+    holes.forEach(([hx, hy, rx, ry], i) => {
+      for (let k = 0; k < 14; k++) {
+        if ((k * 7 + i * 3) % 3 === 0) continue;
+        const a = (k / 14) * Math.PI * 2, ex = hx + Math.cos(a) * rx, ey = hy + Math.sin(a) * ry;
+        if (ex < 1 || ex > w - 2 || ey < 0 || ey >= h) continue;
+        const len = 2 + ((k + i) % 3);
+        line(disp(ex, ey), disp(ex - Math.cos(a) * len, ey - Math.sin(a) * len * 0.6 + len * 0.6), MESH);
+      }
+    });
     // the edge ropes: sides are tied to the posts, the cross ropes billow with the mesh
     for (let y = 0; y < h; y++) { plot(0, y, ROPE); plot(w - 1, y, ROPE); }
     for (const ry of G.ropes) { let prev = null; for (let x = 0; x < w; x++) { const q = disp(x, ry); if (prev) line(prev, q, ROPE); prev = q; } }
@@ -384,6 +394,14 @@ function drawGoal(g, ox, oy, top, t) {
   const H = GOAL_H * K, D = GOAL_D * K;
   const net = top ? nets.top : nets.bottom;
   const gy = top ? oy : oy + L * RS;
+  if (!net) {   // a bare frame, no net: just the posts and the bar
+    const [face, side] = curVenue.posts || ['#ffffff', '#aeb3c0'], R = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    R('rgba(6,24,20,0.38)', x0 + K, gy, x1 - x0 + K, K);
+    for (const x of [x0, x1]) { R(OUTLINE, x - K, gy - H, 4 * K, H + K); R(face, x, gy - H, K, H); R(side, x + K, gy - H, K, H); }
+    R(OUTLINE, x0 - K, gy - H - 3 * K, x1 - x0 + 4 * K, 4 * K);
+    R(face, x0, gy - H - 2 * K, x1 - x0 + 2 * K, K); R(side, x0, gy - H - K, x1 - x0 + 2 * K, K);
+    return;
+  }
   const R = (c, x, y, w, h) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
   // the frame's shadow falls along the goal line, pushed right by the low sun (like the ball's)
   R('rgba(6,24,20,0.38)', x0 + K, gy, x1 - x0 + (curLight.sun ? Math.round(GOAL_H * 0.4) * K : K), K);
@@ -1315,6 +1333,8 @@ function event(e, G) {
       break;
     }
     case 'board': if (e.data > 60) fx.shake = Math.max(fx.shake, 1); break;
+    // it went out through a hole in the net: no bulge, the net just shivers (the tail of a soft one)
+    case 'nethole': if (fx.netAnim) { fx.netAnim.scen &= ~1; fx.netAnim.t0 = G.clock - 8 / NET_FPS; } break;
     case 'bounce': case 'bobble': if (dusty()) puff(b.x, b.y, e.type === 'bobble' ? 2 : 3, 2.2, 5); break;
     case 'shot': fx.ex = Math.min(1, fx.ex + 0.35); fx.exHold = 1.2; fx.shooter = b.lastTouch; fx.shotT = G.clock; break;
     case 'save': case 'post':
@@ -1347,9 +1367,10 @@ function event(e, G) {
       const g = e.data;
       fx.goalTeam = G.teams.indexOf(g.team); fx.goalUntil = G.clock + 5; fx.ex = 1; fx.exHold = 5;
       // pick the bulge animation: where it went in, how high, how hard
-      fx.netAnim = { top: b.inNet < 0, t0: G.clock,
-        scen: netScenario((b.x - (W / 2 - GOAL_W / 2)) / GOAL_W, b.z > GOAL_H * 0.45, Math.hypot(b.vx, b.vy) > 250 * S.PACE) }; fx.shake = 5; fx.whistleT = 1.2;
-      confetti(g.team, b.inNet < 0 ? -1 : 1);
+      fx.netAnim = nets.top ? { top: g.end < 0, t0: G.clock,
+        scen: netScenario((b.x - (W / 2 - GOAL_W / 2)) / GOAL_W, b.z > GOAL_H * 0.45, Math.hypot(b.vx, b.vy) > 250 * S.PACE) } : null;   // (no net, nothing to bulge)
+      fx.shake = 5; fx.whistleT = 1.2;
+      confetti(g.team, g.end);
       const who = g.scorer ? g.scorer.split(' ').slice(-1)[0] : '';
       fx.banner = { kind: 'goal', t0: G.clock, dur: 3, sub: `${who}${g.og ? ' (OG)' : ''} ${g.minute}'` };
       break;
@@ -1478,7 +1499,12 @@ function draw(ctx, G, humanColors, opts) {
   ctx.imageSmoothingEnabled = false; hud.imageSmoothingEnabled = false;
   if (hud !== ctx) hud.clearRect(0, 0, CW, CH);
   if (!ballSprites.length) makeBalls();
-  if (nets.kind !== venueKind) { nets.top = makeNetSheet(true, curVenue.nets); nets.bottom = makeNetSheet(false, curVenue.nets); nets.kind = venueKind; }
+  if (nets.kind !== venueKind) {
+    const sv = S.VENUES[venueKind] || {};
+    if (sv.net === 'none') nets.top = nets.bottom = null;
+    else { nets.top = makeNetSheet(true, curVenue.nets, sv.holes); nets.bottom = makeNetSheet(false, curVenue.nets, sv.holes); }
+    nets.kind = venueKind;
+  }
   if (!G) { ctx.fillStyle = '#0d130d'; fullRect(ctx); subpx.x = subpx.y = 0; return; }
   if (fx.G !== G) initFx(G);
   const dt = clamp(G.clock - fx.last, 0, 0.1); fx.last = G.clock;
