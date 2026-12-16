@@ -644,7 +644,6 @@ const Music = (() => {
 // ---------- events ----------
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const surname = n => n.split(' ').slice(-1)[0].toUpperCase();
-const scoreline = G => `${esc(G.teams[0].name)} ${G.teams[0].score} - ${G.teams[1].score} ${esc(G.teams[1].name)}`;
 
 function handleEvents() {
   const G = S.G;
@@ -861,8 +860,11 @@ function quitToMenu(finished) {
   const G = S.G;
   running = false; paused = false;
   $('pause').classList.add('hidden');
-  $('result').innerHTML = finished && G ? `Last match: ${scoreline(G)}` + (G.weather.kind !== 'sunny' ? ` <small>(${G.weather.kind})</small>` : '') +
-    (G.goals.length ? `<br><small>${G.goals.map(g => `${esc(surname(g.scorer))}${g.og ? ' (og)' : ''} ${g.minute}'`).join(', ')}</small>` : '') : '';
+  const [A, B] = G ? G.teams : [];
+  $('result').innerHTML = finished && G ? `Last match: ${esc(A.short)} ${A.score}-${B.score} ${esc(B.short)}` +
+    (G.weather.kind !== 'sunny' ? ` <small>(${G.weather.kind})</small>` : '') +
+    (G.goals.length ? ` <small>· ${G.goals.map(g => `${esc(surname(g.scorer))}${g.og ? ' (og)' : ''} ${g.minute}'`).join(', ')}</small>` : '') : '';
+  $('result').title = finished && G ? `${A.name} ${A.score} - ${B.score} ${B.name}` : '';   // (the full names, on hover)
   $('menu').classList.remove('hidden');
   $('start').focus();
   if (Snd.ctx) Music.start();

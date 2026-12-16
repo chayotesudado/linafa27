@@ -2039,6 +2039,7 @@ function updateBall(dt) {
   b.x += b.vx * dt; b.y += b.vy * dt; b.roll += Math.hypot(b.vx, b.vy) * dt;
   goalFrame(b, py);
   if (G.state === 'out' || (G.state === 'goal' && !b.inNet)) outOfBounds(b, px, py);
+  else if (G.state === 'halftime' || G.state === 'fulltime') backStop(b);   // (still rolling at the whistle)
 }
 
 function goalFrame(b, py) {
@@ -2111,6 +2112,7 @@ function ballOut(type, team, x, y) {
 const BOARD_H = 10;
 function outOfBounds(b, px, py) {
   const hit = (pos, prev, line, dir) => (dir < 0 ? pos < line && prev >= line : pos > line && prev <= line);
+  backStop(b);
   if (b.inCrowd) { b.vx *= 0.8; b.vy *= 0.8; b.vz = 0; b.z = G.venue.crowdZ; return; }
   // the boards: low balls bounce back off them
   if (b.z < BOARD_H) {
@@ -2126,9 +2128,14 @@ function outOfBounds(b, px, py) {
   }
   // the crowd catches anything that drops among them
   const inStand = b.y < -46 || b.y > L + 46 || b.x < -31 || b.x > W + 31;
-  const atBack = b.y < -102 || b.y > L + 102 || b.x < -102 || b.x > W + 102;   // the back of the stand stops anything
-  if (atBack) { b.x = clamp(b.x, -102, W + 102); b.y = clamp(b.y, -102, L + 102); }
+  const atBack = b.y <= -102 || b.y >= L + 102 || b.x <= -102 || b.x >= W + 102;   // (backStop has stopped it there)
   if (inStand && ((b.z < 16 && b.vz < 0) || atBack)) { b.inCrowd = true; b.z = G.venue.crowdZ; emit('crowdball'); }
+}
+
+// the back of the stand (or the street, or the sea) stops anything: the ball never leaves the ground
+function backStop(b) {
+  if (b.y < -102 || b.y > L + 102) { b.y = clamp(b.y, -102, L + 102); b.vy = 0; }
+  if (b.x < -102 || b.x > W + 102) { b.x = clamp(b.x, -102, W + 102); b.vx = 0; }
 }
 
 function scoreGoal(team, top) {

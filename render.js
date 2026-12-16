@@ -696,8 +696,8 @@ function initFx(G) {
   curVenue = venueArt().DEFS[venueKind] || venueArt().DEFS.estadio;
   fx.rain = makeRain(w);
   // the ground's name, then the weather's (as they'd say it in San José), come up as the teams line up
-  fx.label = { text: curVenue.name, t0: G.clock + 0.4, dur: 2.2 };
-  fx.nextLabel = { text: WX_NAMES[w.kind] || '', dur: 2.4 };
+  fx.label = { text: curVenue.name, t0: G.clock + 0.4, dur: 2.2, y: 38 };   // (under the scoreboard: the names are long)
+  fx.nextLabel = { text: WX_NAMES[w.kind] || '', dur: 2.4, y: 38 };
   const mk = (name, kit, x, y, skin, hair) => ({ name, role: 'REF', kitOverride: kit, num: 0, idx: 0, skin, hair,
     x, y, vx: 0, vy: 0, fx: 0, fy: 1, anim: 0, state: 'ok', stateT: 0, jump: 0, kickAnim: 0, forcePose: null, linesman: name !== 'Ref' });
   // the ref wears black, or the first change kit that stands out from both teams' shirts (stripes included)
@@ -1390,7 +1390,10 @@ function despair(G, dur) {
   if (p && G.clock - fx.shotT < 3 && p.team && p.team.players.includes(p)) p._missT = G.clock + dur;
   fx.shooter = null;
 }
-const scoreLine = G => `${G.teams[0].name} ${G.teams[0].score} - ${G.teams[1].score} ${G.teams[1].name}`;
+const scoreLine = G => {   // (the short codes when the full names wouldn't fit across the screen)
+  const [A, B] = G.teams, full = `${A.name} ${A.score} - ${B.score} ${B.name}`;
+  return textWidth(full, 2) + 20 <= CW - 24 ? full : `${A.short} ${A.score} - ${B.score} ${B.short}`;
+};
 
 // ---------- HUD ----------
 function swatch(g, x, y, kit) {
@@ -1710,14 +1713,14 @@ function draw(ctx, G, humanColors, opts) {
   ctx.imageSmoothingEnabled = false; hud.imageSmoothingEnabled = false;
   if (hud !== ctx) hud.clearRect(0, 0, CW, CH);
   if (!ballSprites.length) makeBalls();
-  if (nets.kind !== venueKind) {
+  if (!G) { ctx.fillStyle = '#0d130d'; fullRect(ctx); subpx.x = subpx.y = 0; return; }
+  if (fx.G !== G) initFx(G);
+  if (nets.kind !== venueKind) {   // (after initFx, so a new ground's nets are made once, not the last ground's first)
     const sv = S.VENUES[venueKind] || {};
     if (sv.net === 'none') nets.top = nets.bottom = null;
     else { nets.top = makeNetSheet(true, curVenue.nets, sv.holes); nets.bottom = makeNetSheet(false, curVenue.nets, sv.holes); }
     nets.kind = venueKind;
   }
-  if (!G) { ctx.fillStyle = '#0d130d'; fullRect(ctx); subpx.x = subpx.y = 0; return; }
-  if (fx.G !== G) initFx(G);
   const dt = clamp(G.clock - fx.last, 0, 0.1); fx.last = G.clock;
   const t = G.clock;
   if (dt > 0) updateFx(G, dt);
@@ -2028,10 +2031,10 @@ function makeMenuArt(w, h) {
       for (let k = 0; k < 11; k++) { const x = Math.round(cx + dx * k), y = Math.round(cy + dy * k + (k * k) * 0.045); R_(x, y, 2, 1, '#05071a'); }
   };
   palm(Math.round(AW * 0.22), gy, 30, 1); palm(Math.round(AW * 0.27), gy, 22, -1); palm(Math.round(AW * 0.8), gy, 26, -1);
-  // the drifting diagonals, as a pattern tile (canvas pixels)
-  const tile = document.createElement('canvas'); tile.width = tile.height = 32;
-  const tg = ctx2d(tile); tg.fillStyle = 'rgba(74,106,216,0.10)';
-  for (let i = 0; i < 16; i++) tg.fillRect(i * 2, 30 - i * 2, 2, 2);
+  // the drifting diagonals, as a pattern tile (canvas pixels): broad faint bands (thin lines read as rain)
+  const tile = document.createElement('canvas'); tile.width = tile.height = 128;
+  const tg = ctx2d(tile); tg.fillStyle = 'rgba(74,106,216,0.045)';
+  for (let y = 0; y < 128; y += 2) for (let x = 0; x < 128; x += 2) if ((x + 128 - y) % 128 < 26) tg.fillRect(x, y, 2, 2);
   return { sky: big(sky), fg: big(fg), stars, bulbs, crater: { x: vx, y: vy }, pat: null, tile };
 }
 // the wheel as a watermark: tinted the sky's blue, its pattern still showing
@@ -2050,7 +2053,7 @@ function drawMenu(ctx, hud, t) {
   ctx.drawImage(A.sky, 0, 0);
   for (const s of A.stars) if (Math.sin(t * 2.3 + s.ph * 7) > 0.6) { ctx.fillStyle = '#ffffff'; ctx.fillRect(s.x * 2 - 2, s.y * 2, 6, 2); ctx.fillRect(s.x * 2, s.y * 2 - 2, 2, 6); }   // a twinkle
   if (!A.pat) A.pat = ctx.createPattern(A.tile, 'repeat');
-  const off = (Math.floor(t * 10) * 2) % 32;
+  const off = (Math.floor(t * 6) * 2) % 128;
   ctx.save(); ctx.translate(off, 0); ctx.fillStyle = A.pat; ctx.fillRect(-off, 0, w, h); ctx.restore();
   ctx.globalAlpha = 0.22;
   const W1 = ghostWheel(Math.floor(t * 2) % 16), W2 = ghostWheel(15 - Math.floor(t * 1.6) % 16), ws = W1.width * 2;
