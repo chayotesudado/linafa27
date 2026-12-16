@@ -2,7 +2,9 @@
 
 Top-down arcade football in the browser. No build step and no dependencies.
 
-![A passing move finished at the near post, then GOAL! and the crowd going up](media/goal.gif)
+| Estadio Municipal, storm | Plaza de San Rafael, sun | Playa Los Almendros, drizzle |
+|:---:|:---:|:---:|
+| ![A five-man move in the rain at the stadium, finished from range, then GOOOL!](media/estadio-storm.gif) | ![A long passing move on the dirt in front of the church, then GOOOL!](media/plaza-sunny.gif) | ![A goal at the beach end with the waves rolling in behind, then GOOOL!](media/playa-drizzle.gif) |
 
 **Play online:** https://chayotesudado.github.io/linafa27/
 
