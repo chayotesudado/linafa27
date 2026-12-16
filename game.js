@@ -153,18 +153,20 @@ function padInput(pad) {
   if (!pad) return o;
   const ax = pad.axes[0] || 0, ay = pad.axes[1] || 0;
   if (Math.hypot(ax, ay) > 0.35) { o.dx = ax; o.dy = ay; }
-  if (padBtn(pad, 12)) o.dy = -1; if (padBtn(pad, 13)) o.dy = 1; if (padBtn(pad, 14)) o.dx = -1; if (padBtn(pad, 15)) o.dx = 1;
+  const dpad = [12, 13, 14, 15].some(i => padBtn(pad, i));
+  if (dpad) { o.dx = padBtn(pad, 14) ? -1 : padBtn(pad, 15) ? 1 : 0; o.dy = padBtn(pad, 12) ? -1 : padBtn(pad, 13) ? 1 : 0; }
+  o.digital = dpad;   // eight directions only: the sim helps such shots onto the goal (digitalAim)
   for (const a of ACTIONS) o[a] = PAD_MAP[a].some(i => padBtn(pad, i));
   return o;
 }
 function keyInput() {
   const k = c => (keys.has(c) ? 1 : 0);
-  const o = { dx: (k('KeyL') || k('ArrowRight')) - (k('KeyJ') || k('ArrowLeft')), dy: (k('KeyK') || k('ArrowDown')) - (k('KeyI') || k('ArrowUp')) };
+  const o = { dx: (k('KeyL') || k('ArrowRight')) - (k('KeyJ') || k('ArrowLeft')), dy: (k('KeyK') || k('ArrowDown')) - (k('KeyI') || k('ArrowUp')), digital: true };
   for (const a of ACTIONS) o[a] = KEY_MAP[a].some(c => keys.has(c));
   return o;
 }
 function merge(a, b) {
-  const o = { dx: a.dx || b.dx, dy: a.dy || b.dy };
+  const aDir = a.dx || a.dy, o = aDir ? { dx: a.dx, dy: a.dy, digital: a.digital } : { dx: b.dx, dy: b.dy, digital: b.digital };
   for (const k of ACTIONS) o[k] = !!(a[k] || b[k]);
   return o;
 }

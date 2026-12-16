@@ -1199,10 +1199,33 @@ function humanPenKeeper(h, p, dt) {
   else { p.jump = 0.4; p.vx = p.vy = 0; }
 }
 
+// Shooting with the keyboard or a d-pad: eight directions can't aim at a goal the way a stick can (often
+// none of them is on target, and the one that is rarely points at a good spot). So a digital shot that's
+// aimed at the goal goes where it's aimed, and one pointed up to 45 degrees off it is placed just inside the
+// nearer post, the way the CPU places a shot for that player: skill decides how tight to the post and how far
+// off line it goes. Straight at goal from the middle is on target; the diagonals are the corners. From out
+// wide, one direction is the near post and the next the far post. Returns null to leave the shot alone (out
+// of range, on target already, or not pointed at goal). A stick always aims exactly where it points.
+const DIGITAL_AIM = Math.PI / 4, DIGITAL_RANGE = ps(260);
+const angTo = (a, b) => ((b - a + 3 * Math.PI) % (2 * Math.PI)) - Math.PI;   // signed, -pi..pi
+function digitalAim(p, ux, uy, skill) {
+  const gy = oppGoalY(p.team);
+  if (Math.hypot(W / 2 - p.x, gy - p.y) > DIGITAL_RANGE) return null;
+  const a = Math.atan2(uy, ux), edge = x => angTo(a, Math.atan2(gy - p.y, x - p.x));
+  // already between the posts (allowing for the ball): as aimed
+  const pl = edge(W / 2 - GOAL_W / 2 + 0.5), pr = edge(W / 2 + GOAL_W / 2 - 0.5);
+  if (Math.sign(pl) !== Math.sign(pr) && Math.abs(pl) < Math.PI / 2 && Math.abs(pr) < Math.PI / 2) return null;
+  const side = Math.abs(pl) < Math.abs(pr) ? -1 : 1;
+  if (Math.abs(side < 0 ? pl : pr) > DIGITAL_AIM) return null;
+  const tx = W / 2 + side * (GOAL_W / 2 - rand(3, 8 + (100 - skill) * 0.25));   // (as cpuShoot)
+  return rot(...norm(tx - p.x, gy - p.y), (1 - skill / 100) * 0.22 * rand(-1, 1));
+}
+
 // A normal shot is struck to arrive at mid height (about half the goal), rising with power until full power
 // flies over the bar. A double-tapped one is driven low and skims along the ground.
 function humanShot(h, p, pw, low) {
-  const b = G.ball, gy = oppGoalY(p.team), [ux, uy] = [p.fx, p.fy];
+  const b = G.ball, gy = oppGoalY(p.team);
+  const [ux, uy] = (h.digital && digitalAim(p, p.fx, p.fy, p.st.shooting)) || [p.fx, p.fy];
   const spd = ((low ? 260 : 230) + pw * (low ? 110 : 130)) * PACE;
   let vz;
   if (low) vz = 4 + pw * 6;
@@ -1211,7 +1234,8 @@ function humanShot(h, p, pw, low) {
     vz = shotVz(hgt, clamp(Math.abs(uy) > 0.2 ? Math.abs(gy - p.y) / Math.abs(uy) : ps(150), 30, ps(260)), spd);
   }
   kick(p, ux, uy, spd, vz); noteShot(p);
-  if (b.owner === null && b.lastTouch === p) b.after = { h, p, t: AFTERTOUCH_TIME, kx: ux, ky: uy };
+  // (aftertouch is read against the way he was facing, so still holding the key that aimed it doesn't bend it)
+  if (b.owner === null && b.lastTouch === p) b.after = { h, p, t: AFTERTOUCH_TIME, kx: p.fx, ky: p.fy };
 }
 
 // upward speed for a shot of horizontal speed spd to be at height hgt after travelling D
@@ -1790,7 +1814,7 @@ function contact() {
       const m = best._headK === 'pass' ? aimMate(best, dx, dy, 0.5, 20, ps(200), (q, d, dot) => dot * 100 - d / PS * 0.3) : null;
       if (m) { [dx, dy] = norm(m.x - best.x, m.y - best.y); hSpd = clamp(dist(m, best) / PS * 1.1 + 50, 90, 190) * PACE; }
       else if (best._headK === 'pass') hSpd = 130 * PACE;
-      else [dx, dy] = rot(dx, dy, (1 - best.st.heading / 100) * 0.12 * rand(-1, 1));
+      else [dx, dy] = (h.digital && digitalAim(best, dx, dy, best.st.heading)) || rot(dx, dy, (1 - best.st.heading / 100) * 0.12 * rand(-1, 1));
     } else { [dx, dy] = aiHeaderDir(best); [dx, dy] = rot(dx, dy, (1 - best.st.heading / 100) * 0.25 * rand(-1, 1)); }
     const atGoal = Math.hypot(W / 2 - best.x, oppGoalY(best.team) - best.y) < ps(140);
     kick(best, dx, dy, hSpd * (0.83 + best.st.heading * 0.0025), rand(25, 50));
@@ -2356,6 +2380,7 @@ function step(inputs) {
     for (const k of BUTTONS) { held[k] = !!i[k]; down[k] = held[k] && !h.prev[k]; }
     h.prev = held;
     h.inp = { dx: i.dx || 0, dy: i.dy || 0, held, down };
+    if (Math.hypot(h.inp.dx, h.inp.dy) > 0.3) h.digital = !!i.digital;   // keys or d-pad (8 ways) rather than a stick
     updateControl(h);
   }
   computeRoles();
